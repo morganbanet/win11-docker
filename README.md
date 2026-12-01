@@ -17,35 +17,36 @@ rounded pill around the system tray.
 Needs the .NET 10 SDK (Windows).
 
 ```powershell
-dotnet publish src/DockTB/DockTB.csproj -c Release -o publish
+dotnet publish src/Win11Docker/Win11Docker.csproj -c Release -o publish
 ```
 
 ```powershell
-.\publish\DockTB.exe
+.\publish\Win11Docker.exe
 ```
 
 A tray icon appears. Right-click it for **Enabled**, **Settings...**, **Start with Windows** and
-**Exit**; double-click opens the settings. Starting DockTB again while it runs also opens the
-settings.
+**Exit**; double-click opens the settings. Starting Win11 Docker again while it runs also opens
+the settings.
 
 | Command | What it does |
 |---|---|
-| `DockTB.exe` | Run (one instance) |
-| `DockTB.exe --restore` | Stop a running instance and un-clip every taskbar |
-| `DockTB.exe --probe --log file.txt` | Read-only report of what DockTB measures on the taskbar |
-| `DockTB.exe --trace 30 --log file.txt` | Read-only log of taskbar changes for 30 s |
-| `DockTB.exe --spike-region 30 --log file.txt` | Clip the taskbar for 30 s, log whether it holds, restore |
+| `Win11Docker.exe` | Run (one instance) |
+| `Win11Docker.exe --restore` | Stop a running instance and un-clip every taskbar |
+| `Win11Docker.exe --probe --log file.txt` | Read-only report of what Win11 Docker measures on the taskbar |
+| `Win11Docker.exe --trace 30 --log file.txt` | Read-only log of taskbar changes for 30 s |
+| `Win11Docker.exe --spike-region 30 --log file.txt` | Clip the taskbar for 30 s, log whether it holds, restore |
 
-Settings live in `%AppData%\DockTB\settings.json`, the log of the last run in
-`%LocalAppData%\DockTB\dock.log`.
+Settings live in `%AppData%\Win11Docker\settings.json`, the log of the last run in
+`%LocalAppData%\Win11Docker\dock.log`.
 
 ## If something goes wrong
 
-- Run `DockTB.exe --restore`, or restart Windows Explorer from Task Manager. Either one brings
-  the full taskbar back.
-- If DockTB is killed, a small watchdog (a second `DockTB.exe` process) un-clips the taskbar.
-- If DockTB cannot measure the taskbar (for example after a Windows update renames things), it
-  leaves the taskbar untouched and says so in the log. `--probe` shows what it sees.
+- Run `Win11Docker.exe --restore`, or restart Windows Explorer from Task Manager. Either one
+  brings the full taskbar back.
+- If Win11 Docker is killed, a small watchdog (a second `Win11Docker.exe` process) un-clips the
+  taskbar.
+- If Win11 Docker cannot measure the taskbar (for example after a Windows update renames things),
+  it leaves the taskbar untouched and says so in the log. `--probe` shows what it sees.
 
 ## How it works
 
