@@ -1,4 +1,4 @@
-# DockTB
+# Win11 Docker
 
 Turns the Windows 11 taskbar into a dock: one rounded pill that hugs the app icons and a separate
 rounded pill around the system tray.
