@@ -23,6 +23,26 @@ public class AppearanceTests
     }
 
     [Fact]
+    public void Black_and_white_icons_count_as_a_change_on_their_own()
+    {
+        var a = new AppearanceSettings { MonochromeIcons = true };
+
+        Assert.True(a.AllWindowsDefault);   // the background is still Windows' own
+        Assert.False(a.NothingChanged);     // but the component is needed for the icons
+        Assert.True(new AppearanceSettings().NothingChanged);
+    }
+
+    [Fact]
+    public void Black_and_white_icons_survive_saving()
+    {
+        var a = new AppearanceSettings { MonochromeIcons = true }.Sanitised();
+
+        var back = JsonSerializer.Deserialize<AppearanceSettings>(JsonSerializer.Serialize(a))!;
+
+        Assert.True(back.MonochromeIcons);
+    }
+
+    [Fact]
     public void The_desktop_look_applies_when_nothing_else_does()
     {
         var a = new AppearanceSettings { Desktop = Clear };

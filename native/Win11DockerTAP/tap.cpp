@@ -2,8 +2,8 @@
 //
 // Loaded into explorer.exe through the public XAML Diagnostics API (InitializeXamlDiagnosticsEx),
 // it watches the taskbar's XAML tree and, on request from Win11 Docker, replaces the brush of the
-// taskbar background and hides its top line. Explorer's original brushes are kept, so "restore"
-// puts everything back exactly as it was.
+// taskbar background, hides its top line and shows the app icons in black and white. Explorer's
+// originals are kept, so "restore" puts everything back exactly as it was.
 //
 // Win11 Docker talks to it with WM_COPYDATA messages sent to a message-only window this component
 // creates (class name kWindowClass below). See Command.
@@ -15,14 +15,20 @@
 #include <windows.h>
 #include <ocidl.h>
 #include <xamlOM.h>
+#include <windows.graphics.effects.interop.h>
 #undef GetCurrentTime // a Windows macro that collides with a WinRT method name
 
 #include <algorithm>
 #include <winrt/base.h>
 #include <winrt/Windows.Foundation.h>
+#include <winrt/Windows.Foundation.Collections.h>
+#include <winrt/Windows.Graphics.Effects.h>
 #include <winrt/Windows.System.h>
 #include <winrt/Windows.UI.h>
+#include <winrt/Windows.UI.Composition.h>
 #include <winrt/Windows.UI.Xaml.h>
+#include <winrt/Windows.UI.Xaml.Controls.h>
+#include <winrt/Windows.UI.Xaml.Hosting.h>
 #include <winrt/Windows.UI.Xaml.Media.h>
 #include <winrt/Windows.UI.Xaml.Media.Imaging.h>
 #include <winrt/Windows.UI.Xaml.Shapes.h>
@@ -32,6 +38,7 @@
 #include <map>
 #include <memory>
 #include <mutex>
+#include <set>
 #include <string>
 #include <thread>
 #include <vector>
@@ -40,6 +47,9 @@ using namespace winrt;
 namespace wux = winrt::Windows::UI::Xaml;
 namespace wuxm = winrt::Windows::UI::Xaml::Media;
 namespace wuxs = winrt::Windows::UI::Xaml::Shapes;
+namespace wuxc = winrt::Windows::UI::Xaml::Controls;
+namespace wuxh = winrt::Windows::UI::Xaml::Hosting;
+namespace wuc = winrt::Windows::UI::Composition;
 using winrt::Windows::System::DispatcherQueue;
 
 EXTERN_C IMAGE_DOS_HEADER __ImageBase; // this module's base address, from the linker
@@ -48,7 +58,7 @@ EXTERN_C IMAGE_DOS_HEADER __ImageBase; // this module's base address, from the l
 static const CLSID CLSID_Win11DockerTap = {0x8ffd3a79, 0xd250, 0x41c6, {0x94, 0xce, 0x88, 0xf2, 0xff, 0xcf, 0x94, 0x9e}};
 
 // Versioned, so an older copy still loaded in Explorer is never mistaken for this one.
-static const wchar_t kWindowClass[] = L"Win11Docker.TAP.v2";
+static const wchar_t kWindowClass[] = L"Win11Docker.TAP.v4";
 static const ULONG_PTR kCommandTag = 0x57444B31; // 'WDK1'
 
 // ---- the command Win11 Docker sends (keep in step with Taskbar/AppearanceClient.cs) ----
@@ -61,12 +71,13 @@ enum class Fill : uint32_t { Original = 0, Solid = 1, Acrylic = 2, Image = 3 };
 #pragma pack(push, 4)
 struct Command
 {
-    uint32_t version;   // 1
+    uint32_t version;   // 2 (1: without greyIcons)
     Op op;
     Fill fill;
     uint32_t argb;      // colour for Solid, tint for Acrylic: 0xAARRGGBB
     uint32_t hideLine;  // 1 = hide the taskbar's top line
     wchar_t path[260];  // Dump: file to write; Image: picture to show
+    uint32_t greyIcons; // 1 = app icons (taskbar and tray) in black and white
 };
 #pragma pack(pop)
 
@@ -117,6 +128,96 @@ struct Look
     uint32_t argb = 0;
     bool hideLine = false;
     std::wstring image;           // Fill::Image: picture file
+    bool greyIcons = false;
+
+    bool Grey() const { return active && greyIcons; }
+};
+
+// One icon on the taskbar or in the tray (see IsAppIcon). Only touched on its own UI thread.
+struct IconTarget
+{
+    InstanceHandle handle = 0;
+    DispatcherQueue queue{nullptr};
+    wux::FrameworkElement image{nullptr};
+    // While black and white: the element we added next to the icon and what hangs on it.
+    wuxc::Panel panel{nullptr};
+    wuxc::Border host{nullptr};
+    wuc::SpriteVisual sprite{nullptr};
+    wuc::CompositionVisualSurface surface{nullptr};
+    wux::FrameworkElement::SizeChanged_revoker sizeChanged;
+};
+
+// D2D's saturation effect at 0 (black and white), for composition brushes. Composition takes
+// effects as IGraphicsEffect objects that describe themselves through IGraphicsEffectD2D1Interop.
+struct SaturationEffect : implements<SaturationEffect, winrt::Windows::Graphics::Effects::IGraphicsEffect,
+                                     winrt::Windows::Graphics::Effects::IGraphicsEffectSource,
+                                     ABI::Windows::Graphics::Effects::IGraphicsEffectD2D1Interop>
+{
+    hstring Name() { return m_name; }
+    void Name(hstring const& name) { m_name = name; }
+
+    HRESULT STDMETHODCALLTYPE GetEffectId(GUID* id) noexcept override
+    {
+        // CLSID_D2D1Saturation
+        *id = {0x5cb2d9cf, 0x327d, 0x459f, {0xa0, 0xce, 0x40, 0xc0, 0xb2, 0x08, 0x6b, 0xf7}};
+        return S_OK;
+    }
+
+    HRESULT STDMETHODCALLTYPE GetNamedPropertyMapping(LPCWSTR name, UINT* index,
+        ABI::Windows::Graphics::Effects::GRAPHICS_EFFECT_PROPERTY_MAPPING* mapping) noexcept override
+    {
+        if (_wcsicmp(name, L"Saturation") != 0) return E_INVALIDARG;
+        *index = 0; // D2D1_SATURATION_PROP_SATURATION
+        *mapping = ABI::Windows::Graphics::Effects::GRAPHICS_EFFECT_PROPERTY_MAPPING_DIRECT;
+        return S_OK;
+    }
+
+    HRESULT STDMETHODCALLTYPE GetPropertyCount(UINT* count) noexcept override
+    {
+        *count = 1;
+        return S_OK;
+    }
+
+    HRESULT STDMETHODCALLTYPE GetProperty(UINT index, ABI::Windows::Foundation::IPropertyValue** value) noexcept override
+    {
+        *value = nullptr;
+        if (index != 0) return E_INVALIDARG;
+        try
+        {
+            auto v = winrt::Windows::Foundation::PropertyValue::CreateSingle(0.0f);
+            *value = v.as<ABI::Windows::Foundation::IPropertyValue>().detach();
+            return S_OK;
+        }
+        catch (...)
+        {
+            return to_hresult();
+        }
+    }
+
+    HRESULT STDMETHODCALLTYPE GetSource(UINT index, ABI::Windows::Graphics::Effects::IGraphicsEffectSource** source) noexcept override
+    {
+        *source = nullptr;
+        if (index != 0) return E_INVALIDARG;
+        try
+        {
+            wuc::CompositionEffectSourceParameter parameter(L"source");
+            *source = parameter.as<ABI::Windows::Graphics::Effects::IGraphicsEffectSource>().detach();
+            return S_OK;
+        }
+        catch (...)
+        {
+            return to_hresult();
+        }
+    }
+
+    HRESULT STDMETHODCALLTYPE GetSourceCount(UINT* count) noexcept override
+    {
+        *count = 1;
+        return S_OK;
+    }
+
+private:
+    hstring m_name = L"Grey";
 };
 
 // One element this component changes. Only touched on its own UI thread (queue).
@@ -228,12 +329,63 @@ public:
                         if (look.active) ApplyTo(target, look);
                     }
                 }
+                else if (IsAppIcon(type, name, relation.Parent))
+                {
+                    auto icon = std::make_shared<IconTarget>();
+                    icon->handle = element.Handle;
+                    icon->queue = DispatcherQueue::GetForCurrentThread();
+                    auto object = ObjectOf(element.Handle);
+                    icon->image = object ? object.try_as<wux::FrameworkElement>() : nullptr;
+                    if (icon->image && icon->queue)
+                    {
+                        Look look;
+                        {
+                            std::lock_guard lock(m_lock);
+                            m_icons.push_back(icon);
+                            look = m_look;
+                        }
+                        // Always, so a newly found icon in colour is also swept of leftover
+                        // covers; queued, so the tree is not changed in the middle of this call.
+                        com_ptr<Tap> self;
+                        self.copy_from(this);
+                        icon->queue.TryEnqueue([self, icon] { self->IconApply(icon, self->CurrentLook().Grey()); });
+                    }
+                }
             }
             else
             {
-                std::lock_guard lock(m_lock);
-                m_nodes.erase(element.Handle);
-                std::erase_if(m_targets, [&](const auto& t) { return t->handle == element.Handle; });
+                // Only the top of a removed subtree is reported (a whole taskbar button, say), so
+                // everything below it goes too.
+                std::vector<std::shared_ptr<IconTarget>> gone;
+                {
+                    std::lock_guard lock(m_lock);
+                    std::set<InstanceHandle> removed{element.Handle};
+                    bool grew = true;
+                    while (grew)
+                    {
+                        grew = false;
+                        for (auto& [handle, node] : m_nodes)
+                            if (!removed.contains(handle) && removed.contains(node.parent))
+                            {
+                                removed.insert(handle);
+                                grew = true;
+                            }
+                    }
+                    for (auto handle : removed) m_nodes.erase(handle);
+                    std::erase_if(m_targets, [&](const auto& t) { return removed.contains(t->handle); });
+                    std::erase_if(m_icons, [&](const auto& t)
+                    {
+                        if (!removed.contains(t->handle)) return false;
+                        gone.push_back(t);
+                        return true;
+                    });
+                }
+                // An icon leaving the tree takes its cover with it (later, not in the middle of
+                // Explorer's own change). If it comes back, it is covered again then.
+                com_ptr<Tap> self;
+                self.copy_from(this);
+                for (auto& icon : gone)
+                    if (icon->host) icon->queue.TryEnqueue([self, icon] { self->IconUncover(*icon); });
             }
         }
         catch (...)
@@ -262,6 +414,7 @@ public:
 
             Look look;
             std::vector<std::shared_ptr<Target>> targets;
+            std::vector<std::shared_ptr<IconTarget>> icons;
             {
                 std::lock_guard lock(m_lock);
                 if (c.op == Op::Apply)
@@ -271,6 +424,7 @@ public:
                     m_look.argb = c.argb;
                     m_look.hideLine = c.hideLine != 0;
                     m_look.image = c.fill == Fill::Image ? std::wstring(c.path) : std::wstring();
+                    m_look.greyIcons = c.version >= 2 && c.greyIcons != 0;
                 }
                 else
                 {
@@ -278,6 +432,7 @@ public:
                 }
                 look = m_look;
                 targets = m_targets;
+                icons = m_icons;
             }
 
             com_ptr<Tap> self;
@@ -290,6 +445,9 @@ public:
                     else self->RestoreTo(*t);
                 });
             }
+            bool grey = look.Grey();
+            for (auto& icon : icons)
+                icon->queue.TryEnqueue([self, icon, grey] { self->IconApply(icon, grey); });
         }
         catch (...)
         {
@@ -311,12 +469,238 @@ private:
         return false;
     }
 
+    // An icon to show in black and white: the Image named Icon in an app's taskbar button, the
+    // picture of a tray icon, or the icon of Start and the other built-in buttons (Search, Task
+    // View), which is an Image or an animated player named Icon.
+    bool IsAppIcon(const std::wstring& type, const std::wstring& name, InstanceHandle parent)
+    {
+        std::lock_guard lock(m_lock);
+        auto p = m_nodes.find(parent);
+        if (p == m_nodes.end()) return false;
+        auto gp = m_nodes.find(p->second.parent);
+        if (gp == m_nodes.end()) return false;
+        bool image = type == L"Windows.UI.Xaml.Controls.Image";
+        if (image && name == L"Icon" && p->second.name == L"IconPanel" && gp->second.type == L"Taskbar.TaskListButton")
+            return true;
+        if (image && p->second.name == L"ContainerGrid" && gp->second.type == L"SystemTray.ImageIconContent")
+            return true;
+        if (name != L"Icon" || !(image || type == L"Microsoft.UI.Xaml.Controls.AnimatedVisualPlayer")) return false;
+        InstanceHandle up = gp->second.parent;
+        for (int depth = 0; up && depth < 3; depth++)
+        {
+            auto it = m_nodes.find(up);
+            if (it == m_nodes.end()) return false;
+            if (it->second.type == L"Taskbar.ExperienceToggleButton") return true;
+            up = it->second.parent;
+        }
+        return false;
+    }
+
+    winrt::Windows::Foundation::IInspectable ObjectOf(InstanceHandle handle)
+    {
+        winrt::Windows::Foundation::IInspectable object{nullptr};
+        if (!m_diagnostics) return nullptr;
+        if (FAILED(m_diagnostics->GetIInspectableFromHandle(handle, reinterpret_cast<::IInspectable**>(put_abi(object)))))
+            return nullptr;
+        return object;
+    }
+
     wuxs::Shape ShapeOf(InstanceHandle handle)
     {
-        com_ptr<::IInspectable> object;
-        if (!m_diagnostics || FAILED(m_diagnostics->GetIInspectableFromHandle(handle, object.put())) || !object)
-            return nullptr;
-        return object.try_as<wuxs::Shape>();
+        auto object = ObjectOf(handle);
+        return object ? object.try_as<wuxs::Shape>() : nullptr;
+    }
+
+    Look CurrentLook()
+    {
+        std::lock_guard lock(m_lock);
+        return m_look;
+    }
+
+    // ---- black and white icons (each on the icon's own UI thread) ----
+    //
+    // Next to each icon Image this puts an empty element of the same size and position, and hangs
+    // a composition sprite on it that draws a live, desaturated copy of the icon (a visual surface
+    // of the Image's own visual, through a D2D saturation effect). The copy covers the icon and
+    // follows it: a new picture, the press and launch animations. Restoring removes the element.
+
+    // Explorer recycles taskbar buttons: an icon can leave the tree and come back (or another
+    // button can reuse its panel) while it is covered. So covers are never trusted to be tracked:
+    // before covering, and whenever icons go back to colour, the icon's panel is swept of every
+    // cover, including ones left by an earlier copy of this component.
+    void IconApply(const std::shared_ptr<IconTarget>& icon, bool grey)
+    {
+        IconTarget& t = *icon;
+        try
+        {
+            if (grey)
+            {
+                uint32_t index = 0;
+                if (t.host && t.panel && t.panel.Children().IndexOf(t.host, index)) return; // still covered
+                IconUncover(t);
+                IconCover(icon);
+            }
+            else
+            {
+                IconUncover(t);
+                if (auto panel = wuxm::VisualTreeHelper::GetParent(t.image).try_as<wuxc::Panel>())
+                    SweepCovers(panel);
+            }
+        }
+        catch (...)
+        {
+            Log(L"icon apply failed: 0x%08X", to_hresult());
+        }
+    }
+
+    // A cover: an empty, click-through Border carrying a sprite with an effect brush. Nothing of
+    // Explorer's own looks like that.
+    static bool IsCover(const wux::UIElement& element)
+    {
+        auto border = element.try_as<wuxc::Border>();
+        if (!border || border.Child() || border.IsHitTestVisible()) return false;
+        auto sprite = wuxh::ElementCompositionPreview::GetElementChildVisual(border).try_as<wuc::SpriteVisual>();
+        return sprite && sprite.Brush() && sprite.Brush().try_as<wuc::CompositionEffectBrush>();
+    }
+
+    static void SweepCovers(const wuxc::Panel& panel)
+    {
+        try
+        {
+            auto children = panel.Children();
+            int removed = 0;
+            for (int32_t i = static_cast<int32_t>(children.Size()) - 1; i >= 0; i--)
+            {
+                auto child = children.GetAt(static_cast<uint32_t>(i));
+                if (!IsCover(child)) continue;
+                wuxh::ElementCompositionPreview::SetElementChildVisual(child, nullptr);
+                children.RemoveAt(static_cast<uint32_t>(i));
+                removed++;
+            }
+            if (removed) Log(L"removed %d leftover icon cover(s)", removed);
+        }
+        catch (...)
+        {
+            Log(L"icon sweep failed: 0x%08X", to_hresult());
+        }
+    }
+
+    void IconCover(const std::shared_ptr<IconTarget>& icon)
+    {
+        IconTarget& t = *icon;
+        auto image = t.image;
+        auto panel = wuxm::VisualTreeHelper::GetParent(image).try_as<wuxc::Panel>();
+        if (!panel)
+        {
+            Log(L"icon %llu not covered: no panel", t.handle);
+            return;
+        }
+        SweepCovers(panel);
+        uint32_t index = 0;
+        if (!panel.Children().IndexOf(image, index))
+        {
+            Log(L"icon %llu not covered: not in its panel", t.handle);
+            return;
+        }
+
+        auto visual = wuxh::ElementCompositionPreview::GetElementVisual(image);
+        auto compositor = visual.Compositor();
+
+        wuxc::Border host;
+        host.IsHitTestVisible(false);
+        host.HorizontalAlignment(image.HorizontalAlignment());
+        host.VerticalAlignment(image.VerticalAlignment());
+        host.Margin(image.Margin());
+        wuxc::Grid::SetRow(host, wuxc::Grid::GetRow(image));
+        wuxc::Grid::SetColumn(host, wuxc::Grid::GetColumn(image));
+        wuxc::Grid::SetRowSpan(host, wuxc::Grid::GetRowSpan(image));
+        wuxc::Grid::SetColumnSpan(host, wuxc::Grid::GetColumnSpan(image));
+
+        auto surface = compositor.CreateVisualSurface();
+        surface.SourceVisual(visual);
+        auto surfaceBrush = compositor.CreateSurfaceBrush(surface);
+        surfaceBrush.Stretch(wuc::CompositionStretch::None);
+        surfaceBrush.HorizontalAlignmentRatio(0);
+        surfaceBrush.VerticalAlignmentRatio(0);
+
+        auto effectBrush = GreyFactory(compositor).CreateBrush();
+        effectBrush.SetSourceParameter(L"source", surfaceBrush);
+
+        auto sprite = compositor.CreateSpriteVisual();
+        sprite.Brush(effectBrush);
+
+        // Follow the icon's own scale (Explorer animates it when pressed and on launch).
+        auto follow = compositor.CreateExpressionAnimation(L"icon.Scale");
+        follow.SetReferenceParameter(L"icon", visual);
+        sprite.StartAnimation(L"Scale", follow);
+        auto centre = compositor.CreateExpressionAnimation(L"icon.CenterPoint");
+        centre.SetReferenceParameter(L"icon", visual);
+        sprite.StartAnimation(L"CenterPoint", centre);
+
+        t.host = host;
+        t.sprite = sprite;
+        t.surface = surface;
+        t.panel = panel;
+        IconResize(t);
+        std::weak_ptr<IconTarget> weak = icon;
+        com_ptr<Tap> self;
+        self.copy_from(this);
+        t.sizeChanged = image.SizeChanged(winrt::auto_revoke,
+            [self, weak](const auto&, const auto&) { if (auto alive = weak.lock()) self->IconResize(*alive); });
+
+        panel.Children().InsertAt(index + 1, host);
+        wuxh::ElementCompositionPreview::SetElementChildVisual(host, sprite);
+    }
+
+    void IconResize(IconTarget& t)
+    {
+        try
+        {
+            if (!t.host) return;
+            float w = static_cast<float>(t.image.ActualWidth()), h = static_cast<float>(t.image.ActualHeight());
+            if (w <= 0 || h <= 0) return;
+            t.host.Width(w);
+            t.host.Height(h);
+            t.surface.SourceSize({w, h});
+            t.sprite.Size({w, h});
+        }
+        catch (...)
+        {
+            Log(L"icon resize failed: 0x%08X", to_hresult());
+        }
+    }
+
+    void IconUncover(IconTarget& t)
+    {
+        t.sizeChanged.revoke();
+        if (!t.host) return;
+        try
+        {
+            wuxh::ElementCompositionPreview::SetElementChildVisual(t.host, nullptr);
+            uint32_t index = 0;
+            if (t.panel && t.panel.Children().IndexOf(t.host, index)) t.panel.Children().RemoveAt(index);
+        }
+        catch (...)
+        {
+            Log(L"icon restore failed: 0x%08X", to_hresult());
+        }
+        t.host = nullptr;
+        t.sprite = nullptr;
+        t.surface = nullptr;
+        t.panel = nullptr;
+    }
+
+    // One effect factory per compositor (one per UI thread).
+    static wuc::CompositionEffectFactory GreyFactory(const wuc::Compositor& compositor)
+    {
+        thread_local wuc::CompositionEffectFactory factory{nullptr};
+        thread_local wuc::Compositor owner{nullptr};
+        if (!factory || owner != compositor)
+        {
+            factory = compositor.CreateEffectFactory(make<SaturationEffect>());
+            owner = compositor;
+        }
+        return factory;
     }
 
     static winrt::Windows::UI::Color ColorOf(uint32_t argb)
@@ -477,7 +861,7 @@ private:
         for (auto& [handle, node] : m_nodes)
             fwprintf(f, L"%llu\t%llu\t%s\t%s\n", handle, node.parent, node.type.c_str(), node.name.c_str());
         fclose(f);
-        Log(L"dumped %zu elements, %zu targets", m_nodes.size(), m_targets.size());
+        Log(L"dumped %zu elements, %zu targets, %zu icons", m_nodes.size(), m_targets.size(), m_icons.size());
     }
 
     void EnsureWindow();
@@ -486,6 +870,7 @@ private:
     std::mutex m_lock;                                // guards m_nodes, m_targets, m_look
     std::map<InstanceHandle, Node> m_nodes;
     std::vector<std::shared_ptr<Target>> m_targets;
+    std::vector<std::shared_ptr<IconTarget>> m_icons;
     Look m_look;
     HWND m_window = nullptr;
 };
@@ -500,7 +885,7 @@ static LRESULT CALLBACK WindowProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lP
             Command c{};
             memcpy(&c, data->lpData, std::min(static_cast<size_t>(data->cbData), sizeof(Command)));
             c.path[259] = 0;
-            if (c.version == 1) g_tap->Handle(c);
+            if (c.version == 1 || c.version == 2) g_tap->Handle(c);
             return TRUE;
         }
     }
@@ -515,7 +900,13 @@ void Tap::EnsureWindow()
     wc.hInstance = reinterpret_cast<HINSTANCE>(&__ImageBase);
     wc.lpszClassName = kWindowClass;
     RegisterClassW(&wc); // fails harmlessly if already registered
-    m_window = CreateWindowExW(0, kWindowClass, kWindowClass, 0, 0, 0, 0, 0, HWND_MESSAGE, nullptr, wc.hInstance, nullptr);
+    // The window's title is this file's name (Win11DockerTAP-<hash>.dll), so Win11 Docker talks
+    // only to the build it ships, not to an older copy still loaded in this Explorer.
+    wchar_t file[MAX_PATH] = L"";
+    GetModuleFileNameW(wc.hInstance, file, MAX_PATH);
+    const wchar_t* name = wcsrchr(file, L'\\');
+    name = name ? name + 1 : file;
+    m_window = CreateWindowExW(0, kWindowClass, name, 0, 0, 0, 0, 0, HWND_MESSAGE, nullptr, wc.hInstance, nullptr);
     // Let Win11 Docker reach us even if Explorer filters window messages.
     if (m_window) ChangeWindowMessageFilterEx(m_window, WM_COPYDATA, MSGFLT_ALLOW, nullptr);
     Log(L"command window %p created", m_window);

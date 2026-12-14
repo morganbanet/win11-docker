@@ -13,9 +13,10 @@ namespace Win11Docker.Taskbar;
 /// </summary>
 internal sealed class AppearanceClient
 {
-    private const string WindowClass = "Win11Docker.TAP.v2"; // keep in step with tap.cpp
+    private const string WindowClass = "Win11Docker.TAP.v4"; // keep in step with tap.cpp
     // Older versions that may still be loaded in this Explorer (restored on exit too).
-    private static readonly string[] AllWindowClasses = { WindowClass, "Win11Docker.TAP.v1" };
+    private static readonly string[] AllWindowClasses =
+        { WindowClass, "Win11Docker.TAP.v3", "Win11Docker.TAP.v2", "Win11Docker.TAP.v1" };
     private const int CommandTag = 0x57444B31;               // 'WDK1'
     private static readonly Guid ComponentClsid = new("8FFD3A79-D250-41C6-94CE-88F2FFCF949E");
 
@@ -32,6 +33,7 @@ internal sealed class AppearanceClient
         public uint Argb;
         public uint HideLine;
         [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 260)] public string Path;
+        public uint GreyIcons; // 1 = icons in black and white (version 2)
     }
 
     private string? _lastSent;      // what the component in the current Explorer was last told
@@ -42,8 +44,9 @@ internal sealed class AppearanceClient
     /// <summary>
     /// Shows <paramref name="look"/> on the taskbar (Windows' own look restores the original).
     /// For Blur, <paramref name="picture"/> is the prepared picture (null: show the tint colour).
+    /// <paramref name="monochromeIcons"/> shows the icons in black and white.
     /// </summary>
-    public void Show(TaskbarLook look, long now, string? picture = null)
+    public void Show(TaskbarLook look, long now, string? picture, bool monochromeIcons)
     {
         uint pid = ExplorerPid();
         if (pid == 0) return;
@@ -55,14 +58,17 @@ internal sealed class AppearanceClient
             _nextAttempt = 0;
         }
 
-        string key = look.IsWindowsDefault ? "default" : $"{look.Fill}:{look.Argb():X8}:{look.ShowLine}:{picture}";
+        bool nothing = look.IsWindowsDefault && !monochromeIcons;
+        string key = nothing ? "default"
+            : look.IsWindowsDefault ? "default:grey"
+            : $"{look.Fill}:{look.Argb():X8}:{look.ShowLine}:{picture}" + (monochromeIcons ? ":grey" : "");
         if (key == _lastSent) return;
 
         nint component = FindComponent(pid);
-        if (look.IsWindowsDefault)
+        if (nothing)
         {
             // Nothing to do unless the component is there and showing something else.
-            if (component != 0 && Send(component, op: 2, look, null)) _lastSent = key;
+            if (component != 0 && Send(component, op: 2, look, null, false)) _lastSent = key;
             else if (component == 0) _lastSent = key;
             return;
         }
@@ -82,7 +88,7 @@ internal sealed class AppearanceClient
             _failures = 0;
         }
 
-        if (Send(component, op: 1, look, picture))
+        if (Send(component, op: 1, look, picture, monochromeIcons))
         {
             _lastSent = key;
             Log.Write($"taskbar look: {key}");
@@ -103,7 +109,7 @@ internal sealed class AppearanceClient
         {
             nint w = 0;
             while ((w = Win32.FindWindowEx(Win32.HWND_MESSAGE, w, cls, null)) != 0)
-                Send(w, op: 2, new TaskbarLook(), null);
+                Send(w, op: 2, new TaskbarLook(), null, false);
         }
     }
 
@@ -115,10 +121,17 @@ internal sealed class AppearanceClient
         return pid;
     }
 
+    /// <summary>
+    /// The window of this build's component in Explorer <paramref name="pid"/>. Each build's window
+    /// is titled with its file name, so an older copy still loaded there is never used.
+    /// </summary>
     private static nint FindComponent(uint pid)
     {
+        string? dll = ExtractComponent();
+        if (dll is null) return 0;
+        string title = Path.GetFileName(dll);
         nint w = 0;
-        while ((w = Win32.FindWindowEx(Win32.HWND_MESSAGE, w, WindowClass, null)) != 0)
+        while ((w = Win32.FindWindowEx(Win32.HWND_MESSAGE, w, WindowClass, title)) != 0)
         {
             Win32.GetWindowThreadProcessId(w, out uint owner);
             if (owner == pid) return w;
@@ -126,7 +139,7 @@ internal sealed class AppearanceClient
         return 0;
     }
 
-    private static bool Send(nint window, uint op, TaskbarLook look, string? picture)
+    private static bool Send(nint window, uint op, TaskbarLook look, string? picture, bool monochromeIcons)
     {
         uint fill = look.Fill switch
         {
@@ -136,12 +149,13 @@ internal sealed class AppearanceClient
         };
         var command = new Command
         {
-            Version = 1,
+            Version = 2,
             Op = op,
             Fill = fill,
             Argb = look.Argb(),
             HideLine = look.ShowLine ? 0u : 1u,
             Path = fill == 3u ? picture! : "",
+            GreyIcons = monochromeIcons ? 1u : 0u,
         };
         int size = Marshal.SizeOf<Command>();
         nint buffer = Marshal.AllocHGlobal(size);
@@ -193,8 +207,11 @@ internal sealed class AppearanceClient
     /// Writes the component (embedded in this exe) to %LOCALAPPDATA%\Win11Docker\tap, named by its
     /// content hash: Explorer keeps a loaded copy locked, so a newer build needs a new file name.
     /// </summary>
+    private static string? _extracted;
+
     private static string? ExtractComponent()
     {
+        if (_extracted is not null && File.Exists(_extracted)) return _extracted;
         try
         {
             using var stream = Assembly.GetExecutingAssembly().GetManifestResourceStream("Win11DockerTAP.dll");
@@ -216,7 +233,7 @@ internal sealed class AppearanceClient
                 File.WriteAllBytes(path + ".tmp", bytes);
                 File.Move(path + ".tmp", path, overwrite: true);
             }
-            return path;
+            return _extracted = path;
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {

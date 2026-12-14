@@ -41,7 +41,9 @@ the taskbar and shows that as the background. Maximised windows stop above the t
 behind it is the wallpaper almost all the time; a window dragged underneath the taskbar will not
 show through blurred. The picture is redrawn when the wallpaper changes.
 
-The thin line along the top edge of the taskbar can be hidden too.
+The thin line along the top edge of the taskbar can be hidden too, and **Black and white icons**
+shows every icon on the taskbar and in the tray in greyscale, Start included. The icons stay live:
+new apps, changed icons and the press animation all show in black and white too.
 
 Each look can be different depending on what is on screen. The first one that applies, in this
 order, wins: **Task View** open (the Alt+Tab switcher counts too), **Search** open, **Start** open,
@@ -55,12 +57,13 @@ see-through on an empty desktop, solid as soon as a window is open.
 ![The Look tab: a tile per situation, each with Windows / Solid / See-through / Blur, colour dots and sliders, under a live preview of the taskbar](docs/settings-appearance.png)
 
 **How:** Windows 11 draws the taskbar's background inside Explorer, so there is no way to change
-it from outside. When you pick a look other than Windows default, Win11 Docker loads a small
-component (`native/Win11DockerTAP`, C++) into Explorer through Windows' XAML diagnostics
-interface. It changes only the taskbar's background rectangle and top line, and keeps Explorer's
-originals: exiting Win11 Docker (or `--restore`, or the crash watchdog) puts them back, and
-restarting Explorer unloads the component. While every look is left at Windows, nothing is loaded
-into Explorer.
+it from outside. When you pick a look other than Windows, or black and white icons, Win11 Docker
+loads a small component (`native/Win11DockerTAP`, C++) into Explorer through Windows' XAML
+diagnostics interface. It changes only the taskbar's background rectangle and top line, and for
+black and white icons lays a live greyscale copy of each icon over it (a composition effect);
+Explorer's originals are kept: exiting Win11 Docker (or `--restore`, or the crash watchdog) puts
+them back, and restarting Explorer unloads the component. While every look is left at Windows and
+the icons in colour, nothing is loaded into Explorer.
 
 ## Build and run
 

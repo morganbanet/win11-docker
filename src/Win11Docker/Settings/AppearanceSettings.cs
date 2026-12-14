@@ -77,6 +77,13 @@ public sealed record AppearanceSettings
     public TaskbarLook SearchOpen { get; init; } = new();
     public TaskbarLook TaskViewOpen { get; init; } = new();
 
+    /// <summary>Show every icon on the taskbar and in the tray in black and white (in every state).</summary>
+    public bool MonochromeIcons { get; init; }
+
+    /// <summary>True when nothing at all is changed from Windows' own taskbar.</summary>
+    [JsonIgnore]
+    public bool NothingChanged => AllWindowsDefault && !MonochromeIcons;
+
     /// <summary>True when no state asks for anything other than Windows' own look.</summary>
     [JsonIgnore]
     public bool AllWindowsDefault =>

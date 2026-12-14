@@ -196,10 +196,16 @@ internal sealed class Engine
                                          WallpaperBlur blur, long now)
     {
         var looks = settings.Appearance;
-        if (!settings.Enabled || looks.AllWindowsDefault)
+        if (!settings.Enabled || looks.NothingChanged)
         {
             // Windows' own look: nothing is loaded into Explorer for this (or it is told to undo).
-            client.Show(new TaskbarLook(), now);
+            client.Show(new TaskbarLook(), now, null, monochromeIcons: false);
+            return;
+        }
+        if (looks.AllWindowsDefault)
+        {
+            // Only the icons change.
+            client.Show(new TaskbarLook(), now, null, looks.MonochromeIcons);
             return;
         }
         var (_, look) = AppearanceState.Resolve(looks, screen.Read());
@@ -209,7 +215,7 @@ internal sealed class Engine
             nint taskbar = TaskbarLocator.FindPrimary();
             if (taskbar != 0) picture = blur.PictureFor(taskbar, look.Argb(), look.BlurStrength, now);
         }
-        client.Show(look, now, picture);
+        client.Show(look, now, picture, looks.MonochromeIcons);
     }
 
     private static void Reconcile(Dictionary<nint, TaskbarSession> sessions)

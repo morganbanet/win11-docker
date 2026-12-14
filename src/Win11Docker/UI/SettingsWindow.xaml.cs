@@ -121,12 +121,16 @@ public partial class SettingsWindow : W.Window
 
     private void BuildLook()
     {
-        Page.Children.Add(Note("Colour, see-through and blur for the inside of the pills; the icons stay solid. " +
+        Page.Children.Add(SwitchTile("ICONS", "Black and white icons",
+            "Every icon on the taskbar and in the tray, Start included, in every situation",
+            _settings.Appearance.MonochromeIcons,
+            v => Report(_settings with { Appearance = _settings.Appearance with { MonochromeIcons = v } })));
+        Page.Children.Add(Note("Colour, see-through and blur for the inside of the pills. " +
                                "Each situation can have its own look, and the lowest one that applies wins."));
         foreach (var s in Situations) Page.Children.Add(SituationTile(s.Situation, s.Title, s.Hint));
-        Page.Children.Add(Note("Changing the look loads a small Win11 Docker component into Windows Explorer; exiting " +
-                               "Win11 Docker puts Windows' own look back. Blur shows your wallpaper blurred behind the " +
-                               "taskbar, like frosted glass."));
+        Page.Children.Add(Note("Changing the look or the icons loads a small Win11 Docker component into Windows " +
+                               "Explorer; exiting Win11 Docker puts Windows' own look back. Blur shows your wallpaper " +
+                               "blurred behind the taskbar, like frosted glass."));
     }
 
     private void BuildBehaviour()
@@ -516,7 +520,13 @@ public partial class SettingsWindow : W.Window
         for (int i = 0; i < icons; i++)
         {
             double x = appsLeft + pad + i * 44 * s + (44 * s - icon) / 2;
-            AddShape(new WS.Rectangle { Width = icon, Height = icon, RadiusX = 5 * s, RadiusY = 5 * s, Fill = new WM.SolidColorBrush(tones[i]) }, x, cy);
+            var tone = tones[i];
+            if (_settings.Appearance.MonochromeIcons)
+            {
+                byte y = (byte)((tone.R * 77 + tone.G * 150 + tone.B * 29) >> 8);
+                tone = WM.Color.FromRgb(y, y, y);
+            }
+            AddShape(new WS.Rectangle { Width = icon, Height = icon, RadiusX = 5 * s, RadiusY = 5 * s, Fill = new WM.SolidColorBrush(tone) }, x, cy);
         }
         double trayOpacity = _settings.HideTrayUntilHover ? 0.35 : 1.0;
         for (int i = 0; i < 4; i++)
