@@ -18,7 +18,9 @@ call "%VS%\VC\Auxiliary\Build\vcvars64.bat" >nul || exit /b 1
 set "OBJ=%TEMP%\Win11DockerTAP-obj"
 if not exist "%OBJ%" mkdir "%OBJ%"
 
-cl /nologo /std:c++20 /EHsc /O2 /MT /W3 /permissive- /DNOMINMAX /DWIN32_LEAN_AND_MEAN ^
+rem WINRT_NO_SOURCE_LOCATION: otherwise C++/WinRT records the full path of tap.cpp (and so the
+rem builder's folder names) in the DLL for its error reports.
+cl /nologo /std:c++20 /EHsc /O2 /MT /W3 /permissive- /DNOMINMAX /DWIN32_LEAN_AND_MEAN /DWINRT_NO_SOURCE_LOCATION ^
    /I "%WindowsSdkDir%Include\%WindowsSDKVersion%cppwinrt" ^
    /Fo"%OBJ%\\" /LD "%~dp0tap.cpp" ^
    /link /DEF:"%~dp0Win11DockerTAP.def" /OUT:"%OUT%\Win11DockerTAP.dll" /IMPLIB:"%OBJ%\Win11DockerTAP.lib" ^
