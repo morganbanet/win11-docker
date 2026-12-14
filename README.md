@@ -3,8 +3,6 @@
 Turns the Windows 11 taskbar into a dock: one rounded pill that hugs the app icons and a separate
 rounded pill around the system tray.
 
-> Built with Claude Fable 5.2.
-
 - Pills follow the icons as apps open and close, on centred and left-aligned taskbars.
 - With Windows' "Automatically hide the taskbar" on, each pill reveals on its own: touch the
   screen edge under the app icons and only the apps pill comes up; touch it under the tray and
