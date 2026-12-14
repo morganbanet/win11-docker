@@ -3,6 +3,14 @@
 Turns the Windows 11 taskbar into a dock: one rounded pill that hugs the app icons and a separate
 rounded pill around the system tray.
 
+![The desktop with Win11 Docker running: a rounded pill around the app icons and another around the system tray](docs/desktop.jpg)
+
+![The taskbar row: the apps pill on the left, the tray pill on the right, wallpaper showing between them](docs/taskbar.png)
+
+| App icons | System tray |
+|---|---|
+| ![Close-up of the apps pill](docs/apps-pill.png) | ![Close-up of the tray pill](docs/tray-pill.png) |
+
 - Pills follow the icons as apps open and close, on centred and left-aligned taskbars.
 - With Windows' "Automatically hide the taskbar" on, each pill reveals on its own: touch the
   screen edge under the app icons and only the apps pill comes up; touch it under the tray and
@@ -25,6 +33,10 @@ dotnet publish src/Win11Docker/Win11Docker.csproj -c Release -o publish
 A tray icon appears. Right-click it for **Enabled**, **Settings...**, **Start with Windows** and
 **Exit**; double-click opens the settings. Starting Win11 Docker again while it runs also opens
 the settings.
+
+![The settings window: sliders for corner radius, top and bottom margin, padding around icons and margin at screen edges, plus options for a separate tray pill, revealing each pill on its own when auto-hidden, and filling the taskbar while a window is maximised](docs/settings.png)
+
+Every change applies to the taskbar immediately.
 
 | Command | What it does |
 |---|---|
