@@ -186,6 +186,8 @@ internal static class Spike
             ? $"cursor=band(x~{cursor.X / 100 * 100}{(atEdge ? ",edge" : "")})"
             : "cursor=away";
         string strip = probe is null ? "strip=none" : $"strip={probe.Value.Left}+{probe.Value.Width}";
-        return $"window={window} region={type}:{box} {strip} autohide={autoHide} {cursorText}";
+        // The pills as they are right now, along the taskbar's middle row.
+        string row = Win32.RegionRow(hwnd, window.Height / 2, window.Width);
+        return $"window={window} region={type}:{box} pills=[{row}] {strip} autohide={autoHide} {cursorText}";
     }
 }

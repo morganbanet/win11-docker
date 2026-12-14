@@ -44,9 +44,19 @@ public readonly record struct Segment(SegmentKind Kind, int Left, int Right)
 /// <summary>What was measured on one taskbar.</summary>
 public sealed class TaskbarLayout
 {
-    public TaskbarLayout(IReadOnlyList<Segment> segments) => Segments = segments;
+    public TaskbarLayout(IReadOnlyList<Segment> segments, bool iconsInFlight = false)
+    {
+        Segments = segments;
+        IconsInFlight = iconsInFlight;
+    }
 
     public IReadOnlyList<Segment> Segments { get; }
+
+    /// <summary>
+    /// The app icons were found in several separate groups: the taskbar is flying them to new
+    /// places (alignment switched). The apps segment then spans from the first icon to the last.
+    /// </summary>
+    public bool IconsInFlight { get; }
 
     public bool SameAs(TaskbarLayout? other) =>
         other is not null && Segments.SequenceEqual(other.Segments);

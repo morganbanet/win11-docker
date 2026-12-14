@@ -8,7 +8,53 @@ internal sealed class TaskbarSession : IDisposable
 {
     private readonly TaskbarLayoutReader _reader = new();
     private readonly TaskbarShaper _shaper;
-    private readonly TransitionPolicy _transition = new();
+    private readonly PillAnimator _animator = new();
+    private static readonly bool DebugTargets = File.Exists(Path.Combine(AppContext.BaseDirectory, "debug-targets"));
+    private List<Pill>? _lastTarget;
+
+    // Alignment switch in progress: the span the pill covers (old places to new places).
+    private (int Left, int Right)? _flightHull;
+    private (int Left, int Right)? _lastFlightReading;
+    private long _flightStart, _flightLastChange;
+    private const int FlightSettleMs = 180; // readings unchanged this long = the icons have landed
+    private const int FlightMinMs = 400;
+
+    /// <summary>
+    /// The icon alignment setting has just changed, so the icons are about to fly to the other
+    /// side. Start covering where they are going right away, before the first of them moves.
+    /// </summary>
+    public void ExpectAlignment(bool centred, long now)
+    {
+        if (AppsSegment(_layout) is not { } before || _lastWindow.Width <= 0) return;
+        int width = before.Right - before.Left;
+        int left = centred ? (_lastWindow.Width - width) / 2 : 0;
+        if (_flightHull is null) StartFlight(before, now);
+        WidenFlight((left, left + width), now);
+    }
+
+    private static (int Left, int Right)? AppsSegment(TaskbarLayout? layout)
+    {
+        if (layout is null) return null;
+        foreach (var s in layout.Segments)
+            if (s.Kind == SegmentKind.Apps) return (s.Left, s.Right);
+        return null;
+    }
+
+    private void StartFlight((int Left, int Right) before, long now)
+    {
+        _flightHull = before;
+        _lastFlightReading = before;
+        _flightStart = _flightLastChange = now;
+        Log.Write($"0x{Taskbar.Hwnd:X} icons moving: covering from {before.Left}..{before.Right}");
+    }
+
+    private void WidenFlight((int Left, int Right) reading, long now)
+    {
+        if (_flightHull is not { } hull) return;
+        if (_lastFlightReading != reading) _flightLastChange = now;
+        _lastFlightReading = reading;
+        _flightHull = (Math.Min(hull.Left, reading.Left), Math.Max(hull.Right, reading.Right));
+    }
     private readonly AutoHideController _autoHide = new();
 
     private TaskbarLayout? _layout;
@@ -74,7 +120,7 @@ internal sealed class TaskbarSession : IDisposable
         {
             DropOverlay();
             if (_shaper.IsApplied) _shaper.Restore();
-            _transition.Reset();
+            _animator.Reset();
             _autoHide.Reset();
             _lastVersion = settingsVersion;
             return false;
@@ -91,7 +137,10 @@ internal sealed class TaskbarSession : IDisposable
         bool trayChanged = trayWindow.Width != _lastTrayWindow.Width
                            || trayWindow.Left - window.Left != _lastTrayWindow.Left - _lastWindow.Left;
 
-        bool needFull = layoutHint || resized || trayChanged || now >= _nextFull;
+        // While the taskbar flies its icons around (alignment switch), keep reading so the end of
+        // the flight is noticed promptly.
+        bool needFull = layoutHint || resized || trayChanged || _flightHull is not null || now >= _nextFull;
+        bool flightEnded = false;
 
         if (!needFull && (burst || now >= _nextProbe))
         {
@@ -104,7 +153,20 @@ internal sealed class TaskbarSession : IDisposable
                 if (rel.Left != q.Left || rel.Width != q.Width)
                 {
                     _lastStripChange = now;
-                    if (_appsFollowProbe && _layout is not null)
+                    bool bigJump = Math.Abs(rel.Left - q.Left) > 100
+                                   || Math.Abs(rel.Left + rel.Width - (q.Left + q.Width)) > 100;
+                    if (bigJump)
+                    {
+                        // The strip's outline jumps straight to where the icons are going when
+                        // the alignment is switched: the icons are about to fly there.
+                        if (_flightHull is null && AppsSegment(_layout) is { } before) StartFlight(before, now);
+                        WidenFlight((rel.Left, rel.Left + rel.Width), now);
+                        _lastProbe = rel;
+                        _appsFollowProbe = false;
+                        needFull = true;
+                        wantFast = true;
+                    }
+                    else if (_appsFollowProbe && _layout is not null)
                     {
                         // The icon strip is the apps segment, so follow it frame by frame during
                         // the taskbar's own animation without a full (expensive) re-read each time.
@@ -153,6 +215,19 @@ internal sealed class TaskbarSession : IDisposable
                     Log.Write($"0x{hwnd:X} layout: {layout}");
                     wantFast = true;
                 }
+
+                // Alignment switch: the icons fly one by one from their old places to their new
+                // ones, and what the taskbar reports meanwhile does not match the screen. Cover
+                // everything from the old places to the new ones until the readings settle.
+                var before = AppsSegment(_layout);
+                var after = AppsSegment(layout);
+                if (_flightHull is null && before is { } b && after is { } a
+                    && (layout.IconsInFlight || Math.Abs(a.Left - b.Left) > 100 || Math.Abs(a.Right - b.Right) > 100))
+                {
+                    StartFlight(b, now);
+                }
+                if (_flightHull is not null && after is { } seen) WidenFlight(seen, now);
+
                 _layout = layout;
                 _reportedUnmeasurable = false;
                 // In a settled taskbar the icon strip's rectangle is exactly the apps segment, and
@@ -161,7 +236,8 @@ internal sealed class TaskbarSession : IDisposable
                 var apps = layout.Segments.Where(s => s.Kind == SegmentKind.Apps).ToList();
                 bool matches = apps.Count == 1 && _lastProbe is { } lp
                                && apps[0].Left == lp.Left && apps[0].Width == lp.Width;
-                if (matches) _appsFollowProbe = true;
+                if (_flightHull is not null) _appsFollowProbe = false;
+                else if (matches) _appsFollowProbe = true;
                 else if (apps.Count != 1 || _lastProbe is null || now - _lastStripChange > 600) _appsFollowProbe = false;
             }
             else if (++_misses >= 6 && !_autoHide.IsHidden)
@@ -173,22 +249,33 @@ internal sealed class TaskbarSession : IDisposable
             _autoHideOn = Win32.IsTaskbarAutoHide();
         }
 
+        if (_flightHull is not null)
+        {
+            wantFast = true;
+            // Landed: nothing has changed for a moment.
+            if (now - _flightLastChange > FlightSettleMs && now - _flightStart > FlightMinMs)
+            {
+                _flightHull = null;
+                _lastFlightReading = null;
+                flightEnded = true;
+            }
+        }
+
         // "Fill while maximised": nothing announces a window being maximised or restored, so
         // look for one several times a second (a quick pass over the open windows).
+        bool wasMaximised = _maximised;
         if (!settings.FillOnMaximise)
         {
-            if (_maximised) _transition.Reset();
             _maximised = false;
         }
         else if (layoutHint || settingsChanged || now >= _nextMaximisedCheck)
         {
-            _nextMaximisedCheck = now + 100;
+            _nextMaximisedCheck = now + 50;
             bool maximised = Win32.AnyMaximisedWindowOn(Win32.MonitorFromWindow(hwnd, Win32.MONITOR_DEFAULTTONEAREST));
             if (maximised != _maximised)
             {
                 _maximised = maximised;
-                _transition.Reset(); // switch at once, both ways
-                wantFast = true;
+                wantFast = true; // the pills spread out into the full bar (or back) smoothly
             }
         }
 
@@ -204,28 +291,50 @@ internal sealed class TaskbarSession : IDisposable
                 _reportedUnmeasurable = true;
             }
             if (_shaper.IsApplied) _shaper.Restore();
-            _transition.Reset();
+            _animator.Reset();
             _lastVersion = settingsVersion;
             return false;
         }
 
         double scale = dpi / 96.0;
-        List<Pill> pills = _maximised
-            ? RegionBuilder.FullBar(window.Width, window.Height)
-            : RegionBuilder.Build(window.Width, window.Height, _layout.Segments, settings.Shape, scale);
+        IReadOnlyList<Segment> segments = _layout.Segments;
+        if (_flightHull is { } hull)
+        {
+            segments = segments.Select(s => s.Kind == SegmentKind.Apps
+                ? new Segment(SegmentKind.Apps, hull.Left, hull.Right)
+                : s).ToList();
+        }
+        List<Pill> pills = RegionBuilder.Build(window.Width, window.Height, segments, settings.Shape, scale);
+        if (_maximised)
+        {
+            // Every pill spreads out to the whole bar, so the change can be animated pill by pill.
+            var full = new RectI(0, 0, window.Width, window.Height);
+            pills = pills.Select(p => p with { Rect = full, Radius = 0 }).ToList();
+        }
 
         if (pills.Count == 0)
         {
             if (_shaper.IsApplied) _shaper.Restore();
+            _animator.Reset();
             _lastVersion = settingsVersion;
             return false;
         }
 
-        if (settingsChanged) _transition.Reset(); // settings apply instantly, no hold
+        // Dragging a slider in Settings should follow the slider, not lag behind it.
+        // A changed window size or DPI also makes old positions meaningless.
+        if (settingsChanged || resized) _animator.Reset();
         _lastVersion = settingsVersion;
 
-        var smoothed = _transition.Update(pills, now);
-        wantFast |= _transition.Pending;
+        if (DebugTargets && (_lastTarget is null || !_lastTarget.SequenceEqual(pills)))
+        {
+            Log.Write($"target @{now}: " + string.Join(" ", pills.Select(p => $"{p.Kind}{p.Rect}")));
+            _lastTarget = pills.ToList();
+        }
+        // Maximise, restore and a landed alignment switch are known-final changes: animate them
+        // at once, both ways, instead of waiting for the taskbar to settle.
+        bool settled = _maximised != wasMaximised || flightEnded;
+        var smoothed = _animator.Update(pills, now, settled, urgent: _flightHull is not null);
+        wantFast |= _animator.IsAnimating;
 
         Win32.GetCursorPos(out var cursor);
         var input = new AutoHideInput(_autoHideOn, settings.SeparateReveal, window,
@@ -271,7 +380,7 @@ internal sealed class TaskbarSession : IDisposable
     {
         DropOverlay();
         _shaper.Restore();
-        _transition.Reset();
+        _animator.Reset();
         _autoHide.Reset();
     }
 

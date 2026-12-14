@@ -113,13 +113,4 @@ public class RegionBuilderTests
         Assert.Empty(RegionBuilder.Build(1920, 48, Array.Empty<Segment>(), Defaults, 1.0));
         Assert.Empty(RegionBuilder.Build(0, 48, Centred, Defaults, 1.0));
     }
-
-    [Fact]
-    public void Full_bar_is_one_square_piece()
-    {
-        var pill = Assert.Single(RegionBuilder.FullBar(1920, 48));
-
-        Assert.Equal(new RectI(0, 0, 1920, 48), pill.Rect);
-        Assert.Equal(0, pill.Radius);
-    }
 }

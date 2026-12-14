@@ -83,6 +83,18 @@ internal sealed class TaskbarLayoutReader
                                          left - window.Left, right - window.Left));
             }
 
+            // At rest the task buttons sit side by side, so they form one run. Several runs mean
+            // the taskbar is flying its icons somewhere (switching alignment): treat them as one
+            // group, from the first icon to the last, so the pill wraps all of them in flight.
+            var appRuns = segments.Where(s => s.Kind == SegmentKind.Apps).ToList();
+            bool spread = appRuns.Count > 1;
+            if (spread)
+            {
+                int hullLeft = appRuns.Min(s => s.Left), hullRight = appRuns.Max(s => s.Right);
+                segments.RemoveAll(s => s.Left >= hullLeft && s.Right <= hullRight);
+                segments.Add(new Segment(SegmentKind.Apps, hullLeft, hullRight));
+            }
+
             RectI tray = scan.Tray;
             if (tray.IsEmpty && taskbar.TrayNotify != 0 && Win32.IsWindowVisible(taskbar.TrayNotify))
                 tray = Win32.WindowRect(taskbar.TrayNotify) ?? default;
@@ -98,7 +110,7 @@ internal sealed class TaskbarLayoutReader
             }
             if (apps.Sum(s => s.Width) >= window.Width) return null;
 
-            return new TaskbarLayout(segments.OrderBy(s => s.Left).ToList());
+            return new TaskbarLayout(segments.OrderBy(s => s.Left).ToList(), spread);
         }
         catch (Exception ex) when (ex is COMException or InvalidCastException or InvalidComObjectException
                                        or UnauthorizedAccessException or TimeoutException)

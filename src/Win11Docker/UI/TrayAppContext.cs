@@ -11,6 +11,7 @@ internal sealed class TrayAppContext : ApplicationContext
     private readonly Control _ui = new();          // for marshalling back to the UI thread
     private readonly Engine _engine;
     private readonly ShellEvents _events;
+    private readonly AlignmentWatcher _alignment;
     private readonly NotifyIcon _icon;
     private readonly ToolStripMenuItem _enabledItem;
     private readonly ToolStripMenuItem _startupItem;
@@ -32,6 +33,7 @@ internal sealed class TrayAppContext : ApplicationContext
         _settings = AppSettings.Load();
         _engine = new Engine(_settings);
         _events = new ShellEvents(_engine);
+        _alignment = new AlignmentWatcher(_engine.NotifyAlignmentChanged);
 
         _saveTimer = new System.Windows.Forms.Timer { Interval = 500 };
         _saveTimer.Tick += (_, _) =>
@@ -148,6 +150,7 @@ internal sealed class TrayAppContext : ApplicationContext
             _quitWait.Unregister(null);
             _showWait.Unregister(null);
             _events.Dispose();
+            _alignment.Dispose();
             _form?.Dispose();
             _icon.Dispose();
             _saveTimer.Dispose();

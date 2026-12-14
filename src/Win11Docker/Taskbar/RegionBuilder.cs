@@ -83,8 +83,4 @@ public static class RegionBuilder
         }
         return result;
     }
-
-    /// <summary>The whole taskbar as one square-cornered piece (used for "fill when maximised").</summary>
-    public static List<Pill> FullBar(int width, int height) =>
-        new() { new Pill(SegmentKind.Apps, new RectI(0, 0, width, height), 0) };
 }

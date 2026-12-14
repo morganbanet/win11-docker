@@ -24,8 +24,16 @@ internal sealed class Engine
     private int _layoutHint;
     private int _motionHint;
     private int _relocate;
+    private int _alignmentHint = -1; // -1 none, 0 left, 1 centre
 
     public Engine(AppSettings settings) => _settings = settings;
+
+    /// <summary>The icon alignment setting changed: the icons are about to fly across.</summary>
+    public void NotifyAlignmentChanged(bool centred)
+    {
+        Interlocked.Exchange(ref _alignmentHint, centred ? 1 : 0);
+        NotifyLayoutMayHaveChanged();
+    }
 
     public void UpdateSettings(AppSettings settings)
     {
@@ -97,6 +105,11 @@ internal sealed class Engine
                 bool layoutHint = Interlocked.Exchange(ref _layoutHint, 0) != 0;
                 bool motionHint = Interlocked.Exchange(ref _motionHint, 0) != 0;
                 bool relocate = Interlocked.Exchange(ref _relocate, 0) != 0;
+                int alignment = Interlocked.Exchange(ref _alignmentHint, -1);
+                if (alignment >= 0)
+                {
+                    foreach (var session in sessions.Values) session.ExpectAlignment(alignment == 1, now);
+                }
                 if (layoutHint || motionHint) burstUntil = now + BurstMs;
 
                 if (relocate || now >= nextLocate || sessions.Values.Any(s => s.Lost))

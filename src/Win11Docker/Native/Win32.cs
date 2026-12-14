@@ -292,6 +292,41 @@ internal static class Win32
         return ((long)SHAppBarMessage(ABM_GETSTATE, ref data) & ABS_AUTOHIDE) != 0;
     }
 
+    [DllImport("gdi32.dll")]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    public static extern bool PtInRegion(nint rgn, int x, int y);
+
+    /// <summary>
+    /// The x ranges of a window's region along one row (window coordinates), e.g. "1233..2208 3195..3437".
+    /// Diagnostic only.
+    /// </summary>
+    public static string RegionRow(nint hwnd, int y, int width)
+    {
+        nint rgn = CreateRectRgn(0, 0, 0, 0);
+        try
+        {
+            if (GetWindowRgn(hwnd, rgn) == 0) return "none";
+            var sb = new StringBuilder();
+            int start = -1;
+            for (int x = 0; x <= width; x++)
+            {
+                bool inside = x < width && PtInRegion(rgn, x, y);
+                if (inside && start < 0) start = x;
+                if (!inside && start >= 0)
+                {
+                    if (sb.Length > 0) sb.Append(' ');
+                    sb.Append(start).Append("..").Append(x);
+                    start = -1;
+                }
+            }
+            return sb.Length == 0 ? "empty" : sb.ToString();
+        }
+        finally
+        {
+            DeleteObject(rgn);
+        }
+    }
+
     /// <summary>Type (0 none/error, 1 null, 2 simple, 3 complex) and bounding box of a window's region.</summary>
     public static (int Type, RectI Box) RegionInfo(nint hwnd)
     {

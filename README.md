@@ -53,8 +53,11 @@ Settings live in `%AppData%\Win11Docker\settings.json`, the log of the last run 
 - `Taskbar/TaskbarLayoutReader.cs` measures the icon strip and the tray through UI Automation on
   the XAML taskbar (`TaskbarFrame` > `TaskbarFrameRepeater`, and the `SystemTray.*` buttons).
 - `Taskbar/RegionBuilder.cs` turns those measurements and the settings into pill rectangles.
-- `Taskbar/TransitionPolicy.cs` grows the pill immediately and shrinks it only once the layout
-  has settled, so icons are never clipped during the taskbar's own animation.
+- `Taskbar/PillAnimator.cs` moves every pill edge smoothly: outwards at once (a new icon, a
+  maximised window), inwards only once the taskbar has settled, so icons it is still sliding
+  are not cut off.
+- `Taskbar/AlignmentWatcher.cs` notices the icon alignment setting changing, so the pill can
+  widen to cover the icons' whole flight from one side to the other before they move.
 - `Taskbar/AutoHideController.cs` decides which pills exist while the taskbar is auto-hidden,
   sliding or shown.
 - `Taskbar/SwapOverlay.cs` plays the slide when you move from one pill's edge to the other while
