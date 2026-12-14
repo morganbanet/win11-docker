@@ -387,7 +387,13 @@ internal sealed class TaskbarSession : IDisposable
 
         // "Hide the tray pill until hovered" (with auto-hide on, each pill already reveals on its own).
         (List<Pill> Out, List<Pill> In)? peekSlide = null;
-        if (settings.HideTrayUntilHover && !_autoHideOn && final.Any(p => p.Kind == SegmentKind.Tray))
+        // Not while the pills are spread into a full bar (maximised window), or while the tray pill
+        // overlaps the apps pill: then "the tray pill" is the whole bar, and hiding it would make a
+        // second full-width bar slide over the first.
+        bool trayStandsAlone = !_maximised
+            && final.Where(p => p.Kind == SegmentKind.Tray)
+                    .All(t => !final.Any(o => o.Kind != SegmentKind.Tray && o.Rect.Left < t.Rect.Right && t.Rect.Left < o.Rect.Right));
+        if (settings.HideTrayUntilHover && !_autoHideOn && trayStandsAlone && final.Any(p => p.Kind == SegmentKind.Tray))
         {
             var tray = final.Where(p => p.Kind == SegmentKind.Tray).ToList();
             bool shown = _trayPeek.Update(TrayHovered(tray, window, cursor, scale), TrayPartOpen(), now);
