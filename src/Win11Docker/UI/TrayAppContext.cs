@@ -23,7 +23,7 @@ internal sealed class TrayAppContext : ApplicationContext
     private readonly RegisteredWaitHandle _showWait;
 
     private AppSettings _settings;
-    private SettingsForm? _form;
+    private SettingsWindow? _window;
     private bool _shutDown;
 
     public TrayAppContext()
@@ -101,16 +101,18 @@ internal sealed class TrayAppContext : ApplicationContext
     private void ShowSettings()
     {
         if (_shutDown) return;
-        if (_form is null || _form.IsDisposed)
+        if (_window is null)
         {
-            _form = new SettingsForm(_settings);
-            _form.SettingsChanged += Apply;
-            _form.FormClosed += (_, _) => _form = null;
+            _window = new SettingsWindow(_settings);
+            _window.SettingsChanged += Apply;
+            _window.Closed += (_, _) => _window = null;
+            // Keyboard input for a WPF window shown from a WinForms message loop.
+            System.Windows.Forms.Integration.ElementHost.EnableModelessKeyboardInterop(_window);
         }
-        _form.Show();
-        if (_form.WindowState == FormWindowState.Minimized) _form.WindowState = FormWindowState.Normal;
-        _form.Activate();
-        Win32.SetForegroundWindow(_form.Handle);
+        _window.Show();
+        if (_window.WindowState == System.Windows.WindowState.Minimized) _window.WindowState = System.Windows.WindowState.Normal;
+        _window.Activate();
+        Win32.SetForegroundWindow(new System.Windows.Interop.WindowInteropHelper(_window).Handle);
     }
 
     private void Exit()
@@ -151,7 +153,7 @@ internal sealed class TrayAppContext : ApplicationContext
             _showWait.Unregister(null);
             _events.Dispose();
             _alignment.Dispose();
-            _form?.Dispose();
+            _window?.Close();
             _icon.Dispose();
             _saveTimer.Dispose();
             _quitEvent.Dispose();
@@ -162,37 +164,5 @@ internal sealed class TrayAppContext : ApplicationContext
         base.Dispose(disposing);
     }
 
-    /// <summary>Draws the tray icon: a long pill and a short pill.</summary>
-    private static Icon CreateIcon()
-    {
-        using var bitmap = new Bitmap(32, 32);
-        using (var g = Graphics.FromImage(bitmap))
-        {
-            g.SmoothingMode = SmoothingMode.AntiAlias;
-            g.Clear(Color.Transparent);
-            using var brush = new SolidBrush(Color.FromArgb(0, 120, 215));
-            FillPill(g, brush, new Rectangle(1, 10, 19, 12));
-            FillPill(g, brush, new Rectangle(23, 10, 8, 12));
-        }
-
-        nint handle = bitmap.GetHicon();
-        try
-        {
-            return (Icon)Icon.FromHandle(handle).Clone();
-        }
-        finally
-        {
-            Win32.DestroyIcon(handle);
-        }
-    }
-
-    private static void FillPill(Graphics g, Brush brush, Rectangle r)
-    {
-        int d = Math.Min(r.Height, r.Width);
-        using var path = new GraphicsPath();
-        path.AddArc(r.Left, r.Top, d, d, 90, 180);
-        path.AddArc(r.Right - d, r.Top, d, d, 270, 180);
-        path.CloseFigure();
-        g.FillPath(brush, path);
-    }
+    private static Icon CreateIcon() => IconArt.TrayIcon();
 }

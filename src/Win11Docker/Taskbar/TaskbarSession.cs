@@ -16,6 +16,47 @@ internal sealed class TaskbarSession : IDisposable
     private (int Left, int Right)? _flightHull;
     private (int Left, int Right)? _lastFlightReading;
     private long _flightStart, _flightLastChange;
+
+    // "Hide the tray pill until hovered".
+    private readonly TrayPeek _trayPeek = new();
+    private bool _trayShown = true;
+
+    /// <summary>The pointer is over the tray pill's place on the taskbar (or the screen edge below it).</summary>
+    private static bool TrayHovered(List<Pill> tray, RectI window, Win32.POINT cursor, double scale)
+    {
+        int pad = (int)Math.Round(8 * scale);
+        int y = cursor.Y;
+        if (y < window.Top || y >= window.Bottom) return false;
+        int x = cursor.X - window.Left;
+        return tray.Any(p => x >= p.Rect.Left - pad && x < p.Rect.Right + pad);
+    }
+
+    /// <summary>Something belonging to the tray is open: a tray icon's menu, the hidden-icons panel,
+    /// or the calendar / notifications / quick settings.</summary>
+    private static bool TrayPartOpen()
+    {
+        nint menu = Win32.FindWindowEx(0, 0, "#32768", null);
+        if (menu != 0 && Win32.IsWindowVisible(menu)) return true;
+        nint fg = Win32.GetForegroundWindow();
+        if (fg == 0) return false;
+        string cls = Win32.ClassName(fg);
+        if (cls is "TopLevelWindowForOverflowXamlIsland" or "NotifyIconOverflowWindow" or "Xaml_WindowedPopupClass")
+            return true;
+        if (cls == "Windows.UI.Core.CoreWindow")
+        {
+            Win32.GetWindowThreadProcessId(fg, out uint pid);
+            try
+            {
+                using var p = System.Diagnostics.Process.GetProcessById((int)pid);
+                return p.ProcessName is "ShellExperienceHost" or "ShellHost";
+            }
+            catch (Exception ex) when (ex is ArgumentException or InvalidOperationException)
+            {
+                return false;
+            }
+        }
+        return false;
+    }
     private const int FlightSettleMs = 180; // readings unchanged this long = the icons have landed
     private const int FlightMinMs = 400;
 
@@ -344,9 +385,31 @@ internal sealed class TaskbarSession : IDisposable
 
         var swap = _autoHide.TakeSwap();
 
+        // "Hide the tray pill until hovered" (with auto-hide on, each pill already reveals on its own).
+        (List<Pill> Out, List<Pill> In)? peekSlide = null;
+        if (settings.HideTrayUntilHover && !_autoHideOn && final.Any(p => p.Kind == SegmentKind.Tray))
+        {
+            var tray = final.Where(p => p.Kind == SegmentKind.Tray).ToList();
+            bool shown = _trayPeek.Update(TrayHovered(tray, window, cursor, scale), TrayPartOpen(), now);
+            if (!shown) final = final.Where(p => p.Kind != SegmentKind.Tray).ToList();
+            if (shown != _trayShown)
+            {
+                peekSlide = shown ? (new List<Pill>(), tray) : (_lastFinal?.Where(p => p.Kind == SegmentKind.Tray).ToList() ?? new(), new List<Pill>());
+                _trayShown = shown;
+            }
+            // Watch the pointer closely while the pill is up or the pointer is near the taskbar,
+            // so it appears the moment the pointer arrives.
+            wantFast |= shown || (cursor.Y >= window.Top - 40 && cursor.Y < window.Bottom + 2);
+        }
+        else
+        {
+            _trayPeek.Reset();
+            _trayShown = true;
+        }
+
         // An overlay animation in flight is only valid for the exact shape it was started for.
         if (_overlay is not null
-            && (_overlay.IsDone || swap is not null || _autoHide.IsHidden
+            && (_overlay.IsDone || swap is not null || peekSlide is not null || _autoHide.IsHidden
                 || _overlayTarget is null || !final.SequenceEqual(_overlayTarget)))
         {
             _overlay.Cancel();
@@ -365,6 +428,14 @@ internal sealed class TaskbarSession : IDisposable
                 _overlay = SwapOverlay.Begin(hwnd, window, _autoHide.DockedTop, outgoing, incoming);
                 _overlayTarget = _overlay is null ? null : final.ToList();
             }
+        }
+
+        if (peekSlide is { } slide && _lastFinal is not null && _shaper.IsOurs()
+            && (slide.Out.Count > 0 || slide.In.Count > 0))
+        {
+            // The tray pill slides up into view, or down out of it.
+            _overlay = SwapOverlay.Begin(hwnd, window, _autoHide.DockedTop, slide.Out, slide.In);
+            _overlayTarget = _overlay is null ? null : final.ToList();
         }
 
         _shaper.Apply(final, now);

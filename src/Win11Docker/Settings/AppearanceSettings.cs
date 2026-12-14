@@ -12,6 +12,8 @@ public enum TaskbarFill
     Opaque,
     /// <summary>A colour with adjustable see-through; fully see-through by default.</summary>
     Clear,
+    /// <summary>Frosted glass: the blurred wallpaper behind the taskbar, tinted with the colour.</summary>
+    Blur,
 }
 
 /// <summary>One taskbar look: background and top line.</summary>
@@ -22,8 +24,10 @@ public sealed record TaskbarLook
     public TaskbarFill Fill { get; init; } = TaskbarFill.Normal;
     /// <summary>"#RRGGBB".</summary>
     public string Colour { get; init; } = "#000000";
-    /// <summary>For Clear: 0 = fully see-through, 100 = solid.</summary>
+    /// <summary>For Clear: 0 = fully see-through, 100 = solid. For Blur: how strongly the colour tints the blur.</summary>
     public int Opacity { get; init; }
+    /// <summary>For Blur: 0 = slight, 100 = very soft.</summary>
+    public int BlurStrength { get; init; } = 50;
     /// <summary>The thin line along the top edge of the taskbar.</summary>
     public bool ShowLine { get; init; } = true;
 
@@ -38,7 +42,7 @@ public sealed record TaskbarLook
         int alpha = Fill switch
         {
             TaskbarFill.Opaque => 255,
-            TaskbarFill.Clear => (Math.Clamp(Opacity, 0, 100) * 255 + 50) / 100, // rounded, in whole numbers
+            TaskbarFill.Clear or TaskbarFill.Blur => (Math.Clamp(Opacity, 0, 100) * 255 + 50) / 100, // rounded, in whole numbers
             _ => 0,
         };
         return ((uint)alpha << 24) | rgb;
@@ -55,6 +59,7 @@ public sealed record TaskbarLook
     public TaskbarLook Sanitised() => this with
     {
         Opacity = Math.Clamp(Opacity, 0, 100),
+        BlurStrength = Math.Clamp(BlurStrength, 0, 100),
         Colour = $"#{ParseRgb(Colour):X6}",
     };
 }

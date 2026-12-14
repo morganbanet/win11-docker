@@ -4,6 +4,9 @@
     <OutputType>WinExe</OutputType>
     <TargetFramework>net10.0-windows</TargetFramework>
     <UseWindowsForms>true</UseWindowsForms>
+    <!-- The settings window is WPF, for Windows 11's Fluent look. -->
+    <UseWPF>true</UseWPF>
+    <ApplicationIcon>app.ico</ApplicationIcon>
     <Nullable>enable</Nullable>
     <ImplicitUsings>enable</ImplicitUsings>
     <RootNamespace>Win11Docker</RootNamespace>
@@ -11,8 +14,9 @@
     <ApplicationManifest>app.manifest</ApplicationManifest>
     <!-- DPI awareness comes from app.manifest so it is active on every code path, including
          the restore and watchdog verbs, which never initialise WinForms. -->
-    <NoWarn>$(NoWarn);WFO0003</NoWarn>
-    <Version>0.2.0</Version>
+    <!-- WPF0001: Fluent theme (ThemeMode) is marked experimental. -->
+    <NoWarn>$(NoWarn);WFO0003;WPF0001</NoWarn>
+    <Version>0.3.0</Version>
     <Product>Win11 Docker</Product>
     <AssemblyTitle>Win11 Docker</AssemblyTitle>
     <SatelliteResourceLanguages>en</SatelliteResourceLanguages>

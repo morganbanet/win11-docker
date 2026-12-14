@@ -24,7 +24,9 @@
 #include <winrt/Windows.UI.h>
 #include <winrt/Windows.UI.Xaml.h>
 #include <winrt/Windows.UI.Xaml.Media.h>
+#include <winrt/Windows.UI.Xaml.Media.Imaging.h>
 #include <winrt/Windows.UI.Xaml.Shapes.h>
+#include <winrt/Windows.Storage.Streams.h>
 
 #include <cstdio>
 #include <map>
@@ -46,13 +48,15 @@ EXTERN_C IMAGE_DOS_HEADER __ImageBase; // this module's base address, from the l
 static const CLSID CLSID_Win11DockerTap = {0x8ffd3a79, 0xd250, 0x41c6, {0x94, 0xce, 0x88, 0xf2, 0xff, 0xcf, 0x94, 0x9e}};
 
 // Versioned, so an older copy still loaded in Explorer is never mistaken for this one.
-static const wchar_t kWindowClass[] = L"Win11Docker.TAP.v1";
+static const wchar_t kWindowClass[] = L"Win11Docker.TAP.v2";
 static const ULONG_PTR kCommandTag = 0x57444B31; // 'WDK1'
 
 // ---- the command Win11 Docker sends (keep in step with Taskbar/AppearanceClient.cs) ----
 
 enum class Op : uint32_t { Apply = 1, Restore = 2, Dump = 3 };
-enum class Fill : uint32_t { Original = 0, Solid = 1, Acrylic = 2 };
+// Image: a picture prepared by Win11 Docker (the blurred wallpaper behind the taskbar), read from
+// Command::path. File format: int32 width, int32 height, then width*height BGRA pixels.
+enum class Fill : uint32_t { Original = 0, Solid = 1, Acrylic = 2, Image = 3 };
 
 #pragma pack(push, 4)
 struct Command
@@ -62,7 +66,7 @@ struct Command
     Fill fill;
     uint32_t argb;      // colour for Solid, tint for Acrylic: 0xAARRGGBB
     uint32_t hideLine;  // 1 = hide the taskbar's top line
-    wchar_t path[260];  // Dump: file to write
+    wchar_t path[260];  // Dump: file to write; Image: picture to show
 };
 #pragma pack(pop)
 
@@ -112,6 +116,7 @@ struct Look
     Fill fill = Fill::Original;
     uint32_t argb = 0;
     bool hideLine = false;
+    std::wstring image;           // Fill::Image: picture file
 };
 
 // One element this component changes. Only touched on its own UI thread (queue).
@@ -265,6 +270,7 @@ public:
                     m_look.fill = c.fill;
                     m_look.argb = c.argb;
                     m_look.hideLine = c.hideLine != 0;
+                    m_look.image = c.fill == Fill::Image ? std::wstring(c.path) : std::wstring();
                 }
                 else
                 {
@@ -319,8 +325,41 @@ private:
                 static_cast<uint8_t>(argb >> 8), static_cast<uint8_t>(argb)};
     }
 
+    // Reads a picture written by Win11 Docker into a XAML bitmap (on the UI thread).
+    static wuxm::Brush MakeImageBrush(const std::wstring& path)
+    {
+        FILE* f = nullptr;
+        if (_wfopen_s(&f, path.c_str(), L"rb") != 0 || !f) return nullptr;
+        int32_t size[2]{};
+        wuxm::Brush result{nullptr};
+        if (fread(size, sizeof(int32_t), 2, f) == 2 && size[0] > 0 && size[1] > 0 && size[0] <= 16384 && size[1] <= 1024)
+        {
+            wuxm::Imaging::WriteableBitmap bitmap(size[0], size[1]);
+            auto buffer = bitmap.PixelBuffer();
+            size_t bytes = static_cast<size_t>(size[0]) * size[1] * 4;
+            if (buffer.Capacity() >= bytes && fread(buffer.data(), 1, bytes, f) == bytes)
+            {
+                buffer.Length(static_cast<uint32_t>(bytes));
+                bitmap.Invalidate();
+                wuxm::ImageBrush brush;
+                brush.ImageSource(bitmap);
+                brush.Stretch(wuxm::Stretch::Fill);
+                result = brush;
+            }
+        }
+        fclose(f);
+        return result;
+    }
+
     static wuxm::Brush MakeBrush(const Look& look)
     {
+        if (look.fill == Fill::Image)
+        {
+            auto brush = MakeImageBrush(look.image);
+            if (brush) return brush;
+            Log(L"could not read picture %s", look.image.c_str());
+            return wuxm::SolidColorBrush(ColorOf(look.argb)); // the tint colour stands in
+        }
         auto colour = ColorOf(look.argb);
         if (look.fill == Fill::Acrylic)
         {

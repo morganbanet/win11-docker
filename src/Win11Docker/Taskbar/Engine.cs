@@ -100,6 +100,7 @@ internal sealed class Engine
         long nextAppearance = 0;
         var appearance = new AppearanceClient();
         var screen = new ScreenWatcher();
+        var blur = new WallpaperBlur();
 
         try
         {
@@ -147,7 +148,7 @@ internal sealed class Engine
                     nextAppearance = now + AppearanceCheckMs;
                     try
                     {
-                        UpdateAppearance(settings, appearance, screen, now);
+                        UpdateAppearance(settings, appearance, screen, blur, now);
                     }
                     catch (Exception ex)
                     {
@@ -191,7 +192,8 @@ internal sealed class Engine
 
     private const int AppearanceCheckMs = 50;
 
-    private static void UpdateAppearance(AppSettings settings, AppearanceClient client, ScreenWatcher screen, long now)
+    private static void UpdateAppearance(AppSettings settings, AppearanceClient client, ScreenWatcher screen,
+                                         WallpaperBlur blur, long now)
     {
         var looks = settings.Appearance;
         if (!settings.Enabled || looks.AllWindowsDefault)
@@ -201,7 +203,13 @@ internal sealed class Engine
             return;
         }
         var (_, look) = AppearanceState.Resolve(looks, screen.Read());
-        client.Show(look, now);
+        string? picture = null;
+        if (look.Fill == TaskbarFill.Blur)
+        {
+            nint taskbar = TaskbarLocator.FindPrimary();
+            if (taskbar != 0) picture = blur.PictureFor(taskbar, look.Argb(), look.BlurStrength, now);
+        }
+        client.Show(look, now, picture);
     }
 
     private static void Reconcile(Dictionary<nint, TaskbarSession> sessions)

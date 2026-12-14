@@ -21,6 +21,11 @@ internal static class Program
             case "--restore":
                 return Restore();
 
+            case "--write-icon": // development: regenerate the exe's icon file from UI/IconArt.cs
+                if (args.Length < 2) return 1;
+                File.WriteAllBytes(args[1], UI.IconArt.BuildIco());
+                return 0;
+
             case "--watchdog":
                 return args.Length > 1 && int.TryParse(args[1], out int pid) ? Watchdog.Run(pid) : 1;
 

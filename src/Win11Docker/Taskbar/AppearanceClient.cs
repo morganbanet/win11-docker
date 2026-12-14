@@ -13,7 +13,9 @@ namespace Win11Docker.Taskbar;
 /// </summary>
 internal sealed class AppearanceClient
 {
-    private const string WindowClass = "Win11Docker.TAP.v1"; // keep in step with tap.cpp
+    private const string WindowClass = "Win11Docker.TAP.v2"; // keep in step with tap.cpp
+    // Older versions that may still be loaded in this Explorer (restored on exit too).
+    private static readonly string[] AllWindowClasses = { WindowClass, "Win11Docker.TAP.v1" };
     private const int CommandTag = 0x57444B31;               // 'WDK1'
     private static readonly Guid ComponentClsid = new("8FFD3A79-D250-41C6-94CE-88F2FFCF949E");
 
@@ -26,7 +28,7 @@ internal sealed class AppearanceClient
     {
         public uint Version;
         public uint Op;       // 1 apply, 2 restore
-        public uint Fill;     // 0 original, 1 solid
+        public uint Fill;     // 0 original, 1 solid, 3 picture
         public uint Argb;
         public uint HideLine;
         [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 260)] public string Path;
@@ -37,8 +39,11 @@ internal sealed class AppearanceClient
     private long _nextAttempt;      // after a failed injection, wait before trying again
     private int _failures;
 
-    /// <summary>Shows <paramref name="look"/> on the taskbar (Windows' own look restores the original).</summary>
-    public void Show(TaskbarLook look, long now)
+    /// <summary>
+    /// Shows <paramref name="look"/> on the taskbar (Windows' own look restores the original).
+    /// For Blur, <paramref name="picture"/> is the prepared picture (null: show the tint colour).
+    /// </summary>
+    public void Show(TaskbarLook look, long now, string? picture = null)
     {
         uint pid = ExplorerPid();
         if (pid == 0) return;
@@ -50,14 +55,14 @@ internal sealed class AppearanceClient
             _nextAttempt = 0;
         }
 
-        string key = look.IsWindowsDefault ? "default" : $"{look.Fill}:{look.Argb():X8}:{look.ShowLine}";
+        string key = look.IsWindowsDefault ? "default" : $"{look.Fill}:{look.Argb():X8}:{look.ShowLine}:{picture}";
         if (key == _lastSent) return;
 
         nint component = FindComponent(pid);
         if (look.IsWindowsDefault)
         {
             // Nothing to do unless the component is there and showing something else.
-            if (component != 0 && Send(component, op: 2, look)) _lastSent = key;
+            if (component != 0 && Send(component, op: 2, look, null)) _lastSent = key;
             else if (component == 0) _lastSent = key;
             return;
         }
@@ -77,7 +82,7 @@ internal sealed class AppearanceClient
             _failures = 0;
         }
 
-        if (Send(component, op: 1, look))
+        if (Send(component, op: 1, look, picture))
         {
             _lastSent = key;
             Log.Write($"taskbar look: {key}");
@@ -94,9 +99,12 @@ internal sealed class AppearanceClient
     /// <summary>For --restore and the watchdog: undo any look in every loaded component.</summary>
     public static void RestoreAll()
     {
-        nint w = 0;
-        while ((w = Win32.FindWindowEx(Win32.HWND_MESSAGE, w, WindowClass, null)) != 0)
-            Send(w, op: 2, new TaskbarLook());
+        foreach (string cls in AllWindowClasses)
+        {
+            nint w = 0;
+            while ((w = Win32.FindWindowEx(Win32.HWND_MESSAGE, w, cls, null)) != 0)
+                Send(w, op: 2, new TaskbarLook(), null);
+        }
     }
 
     private static uint ExplorerPid()
@@ -118,16 +126,22 @@ internal sealed class AppearanceClient
         return 0;
     }
 
-    private static bool Send(nint window, uint op, TaskbarLook look)
+    private static bool Send(nint window, uint op, TaskbarLook look, string? picture)
     {
+        uint fill = look.Fill switch
+        {
+            TaskbarFill.Normal => 0u,
+            TaskbarFill.Blur when picture is not null => 3u, // picture
+            _ => 1u,                                         // solid colour (also Blur without a picture)
+        };
         var command = new Command
         {
             Version = 1,
             Op = op,
-            Fill = look.Fill == TaskbarFill.Normal ? 0u : 1u,
+            Fill = fill,
             Argb = look.Argb(),
             HideLine = look.ShowLine ? 0u : 1u,
-            Path = "",
+            Path = fill == 3u ? picture! : "",
         };
         int size = Marshal.SizeOf<Command>();
         nint buffer = Marshal.AllocHGlobal(size);

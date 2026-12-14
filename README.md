@@ -1,7 +1,9 @@
+<img src="docs/icon.png" alt="Win11 Docker icon" width="96" align="right">
+
 # Win11 Docker
 
 Turns the Windows 11 taskbar into a dock: one rounded pill that hugs the app icons and a separate
-rounded pill around the system tray.
+rounded pill around the system tray, with your choice of colour, transparency and blur.
 
 ![The desktop with Win11 Docker running: a rounded pill around the app icons and another around the system tray](docs/desktop.jpg)
 
@@ -15,18 +17,29 @@ rounded pill around the system tray.
 - With Windows' "Automatically hide the taskbar" on, each pill reveals on its own: touch the
   screen edge under the app icons and only the apps pill comes up; touch it under the tray and
   only the tray pill comes up. Win key and notifications bring up both.
+- Optionally, the tray pill stays hidden until you point at its place; it slides up, and away
+  again when you leave.
 - No system setting is changed, and exiting puts the taskbar back.
 
-## Taskbar colour and transparency
+## Taskbar colour, transparency and blur
 
-The **Appearance** tab of the settings changes the taskbar's background inside the pills, with
-the icons staying solid:
+The **Look** tab of the settings changes the taskbar's background inside the pills, with the
+icons staying solid:
 
 | Look | What it does |
 |---|---|
-| Windows default | Windows' own background (nothing is changed) |
-| Solid colour | Any colour, fully opaque |
-| See-through colour | Any colour with an opacity slider; at 0 % the background disappears entirely |
+| Windows | Windows' own background (nothing is changed) |
+| Solid | Any colour, fully opaque |
+| See-through | Any colour with an opacity slider; at 0 % the background disappears entirely |
+| Blur | Frosted glass: your wallpaper, blurred, with a tint colour and strength |
+
+![The taskbar with the Blur look: the wallpaper behind the pills is blurred and lightly tinted, the icons stay sharp](docs/taskbar-blur.png)
+
+**About Blur:** Windows' own blur does not reach the taskbar from outside Explorer on current
+Windows 11 builds, so Win11 Docker draws it: it blurs the part of your wallpaper that sits behind
+the taskbar and shows that as the background. Maximised windows stop above the taskbar, so what is
+behind it is the wallpaper almost all the time; a window dragged underneath the taskbar will not
+show through blurred. The picture is redrawn when the wallpaper changes.
 
 The thin line along the top edge of the taskbar can be hidden too.
 
@@ -39,18 +52,15 @@ see-through on an empty desktop, solid as soon as a window is open.
 |---|---|
 | ![The taskbar with a fully see-through background: the icons float over the wallpaper](docs/taskbar-clear.png) | ![The taskbar with a solid black background](docs/taskbar-solid.png) |
 
-![The Appearance tab: a "When" list of situations, the background type, colour, opacity and a checkbox for the top line](docs/settings-appearance.png)
+![The Look tab: a tile per situation, each with Windows / Solid / See-through / Blur, colour dots and sliders, under a live preview of the taskbar](docs/settings-appearance.png)
 
 **How:** Windows 11 draws the taskbar's background inside Explorer, so there is no way to change
 it from outside. When you pick a look other than Windows default, Win11 Docker loads a small
 component (`native/Win11DockerTAP`, C++) into Explorer through Windows' XAML diagnostics
 interface. It changes only the taskbar's background rectangle and top line, and keeps Explorer's
 originals: exiting Win11 Docker (or `--restore`, or the crash watchdog) puts them back, and
-restarting Explorer unloads the component. While every look is left at Windows default, nothing is
-loaded into Explorer.
-
-There is no blurred (acrylic) look: the acrylic brush does not blur inside the taskbar on current
-Windows 11 builds, and a hand-made blur is not implemented.
+restarting Explorer unloads the component. While every look is left at Windows, nothing is loaded
+into Explorer.
 
 ## Build and run
 
@@ -65,13 +75,17 @@ dotnet publish src/Win11Docker/Win11Docker.csproj -c Release -o publish
 .\publish\Win11Docker.exe
 ```
 
-A tray icon appears. Right-click it for **Enabled**, **Settings...**, **Start with Windows** and
-**Exit**; double-click opens the settings. Starting Win11 Docker again while it runs also opens
-the settings.
+A tray icon appears (Windows 11 may put it under the **^** of hidden icons at first: drag it onto
+the taskbar to keep it in view). Right-click it for **Enabled**, **Settings...**, **Start with
+Windows** and **Exit**; double-click opens the settings. Starting Win11 Docker again while it runs
+also opens the settings.
 
-![The Shape tab of the settings: sliders for corner radius, top and bottom margin, padding around icons and margin at screen edges, plus options for a separate tray pill, revealing each pill on its own when auto-hidden, and filling the taskbar while a window is maximised](docs/settings.png)
+![The settings window: a live preview of the taskbar on your wallpaper, pill-shaped Shape / Look / Behaviour / About tabs, and tiles with sliders for corner radius, padding, margins and screen-edge margin](docs/settings.png)
 
-Every change applies to the taskbar immediately.
+Every change applies to the taskbar immediately, and the preview at the top of the settings
+follows along. The **Behaviour** tab has the on/off switch, Start with Windows, hiding the tray pill
+until hovered, revealing pills one at a time when the taskbar auto-hides, and spreading the pills
+into a full bar while a window is maximised.
 
 | Command | What it does |
 |---|---|
@@ -110,6 +124,9 @@ Settings live in `%AppData%\Win11Docker\settings.json`, the log of the last run 
   a live thumbnail of the new one slides up, on short-lived overlay windows.
 - `Taskbar/TaskbarShaper.cs` applies the pills with `SetWindowRgn` and re-applies if explorer
   resets the region.
+- `Taskbar/WallpaperBlur.cs` makes the Blur look's picture from the wallpaper behind the taskbar;
+  `Taskbar/TrayPeek.cs` decides when a hidden tray pill shows.
+- `UI/SettingsWindow.xaml` is the settings window (WPF); `UI/IconArt.cs` draws the icon.
 - `Taskbar/AppearanceClient.cs` loads the Explorer component when needed and sends it the look;
   `Taskbar/ScreenWatcher.cs` and `AppearanceState.cs` work out which look applies.
 - `native/Win11DockerTAP/tap.cpp` is the Explorer component: it finds the taskbar's

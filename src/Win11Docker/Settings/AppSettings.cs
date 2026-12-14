@@ -17,6 +17,8 @@ public sealed record AppSettings
     /// <summary>With Windows' taskbar auto-hide on: hovering a pill's edge reveals only that pill.</summary>
     public bool SeparateReveal { get; init; } = true;
     public bool FillOnMaximise { get; init; }
+    /// <summary>The tray pill is hidden until the pointer is over it (taskbar not auto-hidden).</summary>
+    public bool HideTrayUntilHover { get; init; }
 
     /// <summary>Background colour / transparency of the taskbar, per situation.</summary>
     public AppearanceSettings Appearance { get; init; } = new();
