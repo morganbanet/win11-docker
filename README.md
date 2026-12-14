@@ -3,7 +3,8 @@
 # Win11 Docker
 
 Turns the Windows 11 taskbar into a dock: one rounded pill that hugs the app icons and a separate
-rounded pill around the system tray, with your choice of colour, transparency and blur.
+rounded pill around the system tray, with your choice of colour, transparency, blur and black and
+white icons.
 
 ![The desktop with Win11 Docker running: a rounded pill around the app icons and another around the system tray](docs/desktop.jpg)
 
@@ -20,6 +21,11 @@ rounded pill around the system tray, with your choice of colour, transparency an
 - Optionally, the tray pill stays hidden until you point at its place; it slides up, and away
   again when you leave.
 - No system setting is changed, and exiting puts the taskbar back.
+
+## Download
+
+Get the latest version from [Releases](https://github.com/morganbanet/win11-docker/releases/latest),
+unzip it and run `Win11Docker.exe`. Windows 11, x64.
 
 ## Taskbar colour, transparency and blur
 
@@ -45,6 +51,8 @@ The thin line along the top edge of the taskbar can be hidden too, and **Black a
 shows every icon on the taskbar and in the tray in greyscale, Start included. The icons stay live:
 new apps, changed icons and the press animation all show in black and white too.
 
+![The taskbar with black and white icons: every app icon and the Start button in greyscale over the wallpaper](docs/taskbar-mono.png)
+
 Each look can be different depending on what is on screen. The first one that applies, in this
 order, wins: **Task View** open (the Alt+Tab switcher counts too), **Search** open, **Start** open,
 **a window is maximised**, **a window is open**, otherwise the **normal** look. For example:
@@ -54,7 +62,7 @@ see-through on an empty desktop, solid as soon as a window is open.
 |---|---|
 | ![The taskbar with a fully see-through background: the icons float over the wallpaper](docs/taskbar-clear.png) | ![The taskbar with a solid black background](docs/taskbar-solid.png) |
 
-![The Look tab: a tile per situation, each with Windows / Solid / See-through / Blur, colour dots and sliders, under a live preview of the taskbar](docs/settings-appearance.png)
+![The Look tab: the Black and white icons switch, then a tile per situation with Windows / Solid / See-through / Blur, under a live preview of the taskbar with greyscale icons](docs/settings-appearance.png)
 
 **How:** Windows 11 draws the taskbar's background inside Explorer, so there is no way to change
 it from outside. When you pick a look other than Windows, or black and white icons, Win11 Docker
@@ -89,6 +97,8 @@ Every change applies to the taskbar immediately, and the preview at the top of t
 follows along. The **Behaviour** tab has the on/off switch, Start with Windows, hiding the tray pill
 until hovered, revealing pills one at a time when the taskbar auto-hides, and spreading the pills
 into a full bar while a window is maximised.
+
+![The Behaviour tab: switches for Win11 Docker on, Start with Windows, hide the tray until hovered, reveal pills one at a time, and full bar when maximised](docs/settings-behaviour.png)
 
 | Command | What it does |
 |---|---|
