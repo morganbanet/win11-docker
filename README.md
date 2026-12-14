@@ -15,12 +15,47 @@ rounded pill around the system tray.
 - With Windows' "Automatically hide the taskbar" on, each pill reveals on its own: touch the
   screen edge under the app icons and only the apps pill comes up; touch it under the tray and
   only the tray pill comes up. Win key and notifications bring up both.
-- Nothing is injected into explorer.exe and no system setting is changed. Exiting puts the
-  taskbar back.
+- No system setting is changed, and exiting puts the taskbar back.
+
+## Taskbar colour and transparency
+
+The **Appearance** tab of the settings changes the taskbar's background inside the pills, with
+the icons staying solid:
+
+| Look | What it does |
+|---|---|
+| Windows default | Windows' own background (nothing is changed) |
+| Solid colour | Any colour, fully opaque |
+| See-through colour | Any colour with an opacity slider; at 0 % the background disappears entirely |
+
+The thin line along the top edge of the taskbar can be hidden too.
+
+Each look can be different depending on what is on screen. The first one that applies, in this
+order, wins: **Task View** open (the Alt+Tab switcher counts too), **Search** open, **Start** open,
+**a window is maximised**, **a window is open**, otherwise the **normal** look. For example:
+see-through on an empty desktop, solid as soon as a window is open.
+
+| See-through, line hidden | Solid black |
+|---|---|
+| ![The taskbar with a fully see-through background: the icons float over the wallpaper](docs/taskbar-clear.png) | ![The taskbar with a solid black background](docs/taskbar-solid.png) |
+
+![The Appearance tab: a "When" list of situations, the background type, colour, opacity and a checkbox for the top line](docs/settings-appearance.png)
+
+**How:** Windows 11 draws the taskbar's background inside Explorer, so there is no way to change
+it from outside. When you pick a look other than Windows default, Win11 Docker loads a small
+component (`native/Win11DockerTAP`, C++) into Explorer through Windows' XAML diagnostics
+interface. It changes only the taskbar's background rectangle and top line, and keeps Explorer's
+originals: exiting Win11 Docker (or `--restore`, or the crash watchdog) puts them back, and
+restarting Explorer unloads the component. While every look is left at Windows default, nothing is
+loaded into Explorer.
+
+There is no blurred (acrylic) look: the acrylic brush does not blur inside the taskbar on current
+Windows 11 builds, and a hand-made blur is not implemented.
 
 ## Build and run
 
-Needs the .NET 10 SDK (Windows).
+Needs the .NET 10 SDK and the Visual Studio C++ build tools (x64, with the Windows SDK), for the
+Explorer component. The build finds them with `vswhere`.
 
 ```powershell
 dotnet publish src/Win11Docker/Win11Docker.csproj -c Release -o publish
@@ -34,7 +69,7 @@ A tray icon appears. Right-click it for **Enabled**, **Settings...**, **Start wi
 **Exit**; double-click opens the settings. Starting Win11 Docker again while it runs also opens
 the settings.
 
-![The settings window: sliders for corner radius, top and bottom margin, padding around icons and margin at screen edges, plus options for a separate tray pill, revealing each pill on its own when auto-hidden, and filling the taskbar while a window is maximised](docs/settings.png)
+![The Shape tab of the settings: sliders for corner radius, top and bottom margin, padding around icons and margin at screen edges, plus options for a separate tray pill, revealing each pill on its own when auto-hidden, and filling the taskbar while a window is maximised](docs/settings.png)
 
 Every change applies to the taskbar immediately.
 
@@ -52,7 +87,7 @@ Settings live in `%AppData%\Win11Docker\settings.json`, the log of the last run 
 ## If something goes wrong
 
 - Run `Win11Docker.exe --restore`, or restart Windows Explorer from Task Manager. Either one
-  brings the full taskbar back.
+  brings the full taskbar, and Windows' own background, back.
 - If Win11 Docker is killed, a small watchdog (a second `Win11Docker.exe` process) un-clips the
   taskbar.
 - If Win11 Docker cannot measure the taskbar (for example after a Windows update renames things),
@@ -75,6 +110,10 @@ Settings live in `%AppData%\Win11Docker\settings.json`, the log of the last run 
   a live thumbnail of the new one slides up, on short-lived overlay windows.
 - `Taskbar/TaskbarShaper.cs` applies the pills with `SetWindowRgn` and re-applies if explorer
   resets the region.
+- `Taskbar/AppearanceClient.cs` loads the Explorer component when needed and sends it the look;
+  `Taskbar/ScreenWatcher.cs` and `AppearanceState.cs` work out which look applies.
+- `native/Win11DockerTAP/tap.cpp` is the Explorer component: it finds the taskbar's
+  `BackgroundFill` and `BackgroundStroke` rectangles and swaps their brush and visibility.
 - `Taskbar/Engine.cs` is the single background thread that drives all of it; `ShellEvents.cs`
   feeds it system events (explorer restart, windows opening, display changes).
 
@@ -87,6 +126,8 @@ Settings live in `%AppData%\Win11Docker\settings.json`, the log of the last run 
   pills, so "throwing" the mouse to the screen edge does not land on an icon. Set the bottom
   margin to 0 if you want that back.
 - Depends on internal taskbar element names; a Windows update can change them.
+- Some antivirus tools are wary of programs that load code into Explorer, which the Appearance
+  feature does.
 - Per-pill auto-hide rides on Windows' own auto-hide, which (on the build this was written on)
   is only available with the taskbar at the bottom. With the taskbar at the top the pills are
   always visible. The reveal logic already handles a top taskbar, but that path has only been

@@ -124,6 +124,7 @@ internal static class Program
             }
         }
         TaskbarShaper.ResetAll();
+        AppearanceClient.RestoreAll();
         return 0;
     }
 

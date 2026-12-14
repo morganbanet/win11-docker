@@ -1,0 +1,4 @@
+LIBRARY Win11DockerTAP
+EXPORTS
+    DllGetClassObject PRIVATE
+    DllCanUnloadNow PRIVATE

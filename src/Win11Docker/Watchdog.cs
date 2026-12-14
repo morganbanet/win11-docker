@@ -59,6 +59,7 @@ internal static class Watchdog
         try
         {
             TaskbarShaper.ResetAll();
+            AppearanceClient.RestoreAll();
         }
         finally
         {

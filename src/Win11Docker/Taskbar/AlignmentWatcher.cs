@@ -86,8 +86,12 @@ internal sealed class AlignmentWatcher : IDisposable
         }
     }
 
+    private bool _disposed;
+
     public void Dispose()
     {
+        if (_disposed) return; // the app context can dispose twice on exit
+        _disposed = true;
         _stop.Set();
         _thread?.Join(500);
         _key?.Dispose();

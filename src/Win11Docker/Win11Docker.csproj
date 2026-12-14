@@ -18,4 +18,22 @@
     <SatelliteResourceLanguages>en</SatelliteResourceLanguages>
   </PropertyGroup>
 
+  <!-- The taskbar appearance component (C++, loaded into Explorer on demand) is built with the
+       Visual Studio C++ tools and embedded in the exe, which writes it out when it is needed. -->
+  <PropertyGroup>
+    <TapSourceDir>$(MSBuildThisFileDirectory)..\..\native\Win11DockerTAP\</TapSourceDir>
+    <TapOutDir>$(MSBuildThisFileDirectory)obj\tap\</TapOutDir>
+    <TapDll>$(TapOutDir)Win11DockerTAP.dll</TapDll>
+  </PropertyGroup>
+
+  <Target Name="BuildAppearanceComponent" BeforeTargets="PrepareForBuild"
+          Inputs="$(TapSourceDir)tap.cpp;$(TapSourceDir)Win11DockerTAP.def;$(TapSourceDir)build.cmd"
+          Outputs="$(TapDll)">
+    <Exec Command="&quot;$(TapSourceDir)build.cmd&quot; &quot;$(TapOutDir.TrimEnd('\'))&quot;" />
+  </Target>
+
+  <ItemGroup>
+    <EmbeddedResource Include="$(TapDll)" LogicalName="Win11DockerTAP.dll" Visible="false" />
+  </ItemGroup>
+
 </Project>

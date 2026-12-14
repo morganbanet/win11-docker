@@ -86,6 +86,7 @@ internal sealed class Engine
         {
             Log.Write("engine did not stop in time; resetting taskbars directly");
             TaskbarShaper.ResetAll();
+            AppearanceClient.RestoreAll();
         }
         _thread = null;
     }
@@ -96,6 +97,9 @@ internal sealed class Engine
         var clock = Stopwatch.StartNew();
         long nextLocate = 0;
         long burstUntil = 0;
+        long nextAppearance = 0;
+        var appearance = new AppearanceClient();
+        var screen = new ScreenWatcher();
 
         try
         {
@@ -137,6 +141,20 @@ internal sealed class Engine
                     }
                 }
 
+                // The taskbar's background colour / transparency for what is on screen.
+                if (now >= nextAppearance)
+                {
+                    nextAppearance = now + AppearanceCheckMs;
+                    try
+                    {
+                        UpdateAppearance(settings, appearance, screen, now);
+                    }
+                    catch (Exception ex)
+                    {
+                        Log.Write("appearance update failed: " + ex.Message);
+                    }
+                }
+
                 if (wantFast) burstUntil = Math.Max(burstUntil, now + BurstMs / 2);
                 int wait = now < burstUntil ? FastTickMs : autoHide ? AutoHideIdleTickMs : IdleTickMs;
                 _wake.WaitOne(wait);
@@ -148,6 +166,14 @@ internal sealed class Engine
         }
         finally
         {
+            try
+            {
+                appearance.Restore();
+            }
+            catch (Exception ex)
+            {
+                Log.Write("appearance restore failed: " + ex.Message);
+            }
             foreach (var session in sessions.Values)
             {
                 try
@@ -161,6 +187,21 @@ internal sealed class Engine
                 }
             }
         }
+    }
+
+    private const int AppearanceCheckMs = 50;
+
+    private static void UpdateAppearance(AppSettings settings, AppearanceClient client, ScreenWatcher screen, long now)
+    {
+        var looks = settings.Appearance;
+        if (!settings.Enabled || looks.AllWindowsDefault)
+        {
+            // Windows' own look: nothing is loaded into Explorer for this (or it is told to undo).
+            client.Show(new TaskbarLook(), now);
+            return;
+        }
+        var (_, look) = AppearanceState.Resolve(looks, screen.Read());
+        client.Show(look, now);
     }
 
     private static void Reconcile(Dictionary<nint, TaskbarSession> sessions)

@@ -266,6 +266,49 @@ internal static class Win32
     [return: MarshalAs(UnmanagedType.Bool)]
     public static extern bool DeleteDC(nint hdc);
 
+    // ---- appearance: foreground window, window messages to the Explorer component ----
+
+    public static readonly nint HWND_MESSAGE = -3;
+    public const int WM_COPYDATA = 0x004A;
+    public const uint SMTO_ABORTIFHUNG = 0x2;
+    public const int GW_OWNER = 4;
+    public const int GWL_EXSTYLE = -20;
+
+    [StructLayout(LayoutKind.Sequential)]
+    public struct COPYDATASTRUCT
+    {
+        public nint dwData;
+        public int cbData;
+        public nint lpData;
+    }
+
+    [DllImport("user32.dll")]
+    public static extern nint GetForegroundWindow();
+
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)]
+    public static extern int GetWindowText(nint hwnd, StringBuilder text, int max);
+
+    [DllImport("user32.dll")]
+    public static extern nint GetWindow(nint hwnd, int cmd);
+
+    [DllImport("user32.dll")]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    public static extern bool IsIconic(nint hwnd);
+
+    [DllImport("user32.dll", EntryPoint = "GetWindowLongPtrW")]
+    public static extern nint GetWindowLongPtr(nint hwnd, int index);
+
+    [DllImport("user32.dll", EntryPoint = "SendMessageTimeoutW")]
+    public static extern nint SendMessageTimeout(nint hwnd, int msg, nint wParam, ref COPYDATASTRUCT lParam,
+                                                 uint flags, uint timeoutMs, out nint result);
+
+    public static string WindowText(nint hwnd)
+    {
+        var sb = new StringBuilder(256);
+        GetWindowText(hwnd, sb, sb.Capacity);
+        return sb.ToString();
+    }
+
     // ---- helpers ----
 
     public static string ClassName(nint hwnd)

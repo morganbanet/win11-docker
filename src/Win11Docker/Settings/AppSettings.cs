@@ -18,6 +18,9 @@ public sealed record AppSettings
     public bool SeparateReveal { get; init; } = true;
     public bool FillOnMaximise { get; init; }
 
+    /// <summary>Background colour / transparency of the taskbar, per situation.</summary>
+    public AppearanceSettings Appearance { get; init; } = new();
+
     [JsonIgnore]
     public ShapeSettings Shape => new()
     {
@@ -75,5 +78,6 @@ public sealed record AppSettings
         MarginBottom = Math.Clamp(MarginBottom, 0, 20),
         PaddingX = Math.Clamp(PaddingX, 0, 60),
         EdgeMargin = Math.Clamp(EdgeMargin, 0, 60),
+        Appearance = (Appearance ?? new AppearanceSettings()).Sanitised(),
     };
 }
