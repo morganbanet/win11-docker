@@ -1,4 +1,4 @@
-<Project Sdk="Microsoft.NET.Sdk">
+﻿<Project Sdk="Microsoft.NET.Sdk">
 
   <PropertyGroup>
     <OutputType>WinExe</OutputType>
@@ -12,7 +12,7 @@
     <!-- DPI awareness comes from app.manifest so it is active on every code path, including
          the restore and watchdog verbs, which never initialise WinForms. -->
     <NoWarn>$(NoWarn);WFO0003</NoWarn>
-    <Version>0.1.0</Version>
+    <Version>0.2.0</Version>
     <Product>Win11 Docker</Product>
     <AssemblyTitle>Win11 Docker</AssemblyTitle>
     <SatelliteResourceLanguages>en</SatelliteResourceLanguages>
