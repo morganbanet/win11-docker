@@ -102,23 +102,39 @@ procedure QuitRunningApp();
 var
   QuitEvent, Instance: THandle;
   Wait: Cardinal;
+  Finished: Boolean;
+  ResultCode: Integer;
 begin
   QuitEvent := OpenEvent(EVENT_MODIFY_STATE, 0, 'Local\Win11Docker.Quit');
-  if QuitEvent = 0 then
-    exit;
-  SetEvent(QuitEvent);
-  CloseHandle(QuitEvent);
+  if QuitEvent <> 0 then
+  begin
+    SetEvent(QuitEvent);
+    CloseHandle(QuitEvent);
+  end;
 
+  { Free means no Win11 Docker is running: none ever was, or it has put everything back and let
+    go of the instance lock. }
+  Finished := True;
   Instance := OpenMutex(SYNCHRONIZE, 0, 'Local\Win11Docker.Instance');
   if Instance <> 0 then
   begin
     Wait := WaitForSingleObject(Instance, 10000);
     if (Wait = WAIT_OBJECT_0) or (Wait = WAIT_ABANDONED) then
-      ReleaseMutex(Instance);
+      ReleaseMutex(Instance)
+    else
+      Finished := False;
     CloseHandle(Instance);
   end;
+  if not Finished then
+    exit;
+
   { Its crash watchdog (a second copy of the exe) ends right after a clean exit. }
-  Sleep(1000);
+  if QuitEvent <> 0 then
+    Sleep(1500);
+  { Nothing is left for any copy still there to do. Version 0.4.0 could stay running after
+    quitting while parts of Windows it used unloaded, holding on to its exe; end such copies so
+    the files can be replaced. (Nothing to end is not an error.) }
+  Exec(ExpandConstant('{sys}\taskkill.exe'), '/F /IM {#AppExe}', '', SW_HIDE, ewWaitUntilTerminated, ResultCode);
 end;
 
 function PrepareToInstall(var NeedsRestart: Boolean): String;

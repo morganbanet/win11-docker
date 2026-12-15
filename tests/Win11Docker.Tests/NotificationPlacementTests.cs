@@ -39,6 +39,7 @@ public class NotificationPlacementTests
     [InlineData(NotificationCorner.TopRight, 3048, 12)]
     [InlineData(NotificationCorner.BottomLeft, 12, 1040)]
     [InlineData(NotificationCorner.BottomRight, 3048, 1040)]
+    [InlineData(NotificationCorner.TopCenter, 1530, 12)] // (3440 - 380) / 2
     public void Corners_keep_the_same_gap(NotificationCorner corner, int x, int y)
     {
         Assert.Equal((x, y), NotificationPlacement.Target(Home, Work, (12, 12), corner));
@@ -52,23 +53,49 @@ public class NotificationPlacementTests
         var window = new RectI(0, 0, 380, 200);
         Assert.Equal((-1908, 60), NotificationPlacement.Target(window, work, (12, 12), NotificationCorner.TopLeft));
         Assert.Equal((-392, 868), NotificationPlacement.Target(window, work, (12, 12), NotificationCorner.BottomRight));
+        Assert.Equal((-1150, 60), NotificationPlacement.Target(window, work, (12, 12), NotificationCorner.TopCenter));
     }
 
+    [Theory]
+    [InlineData(NotificationCorner.TopLeft, 12, -2)]
+    [InlineData(NotificationCorner.TopCenter, 1530, -2)]
+    [InlineData(NotificationCorner.TopRight, 3048, -2)]
+    [InlineData(NotificationCorner.BottomLeft, 12, 1040)] // the bottom ones are not raised
+    [InlineData(NotificationCorner.BottomRight, 3048, 1040)]
+    public void Top_positions_are_raised_by_the_lift(NotificationCorner corner, int x, int y) =>
+        Assert.Equal((x, y), NotificationPlacement.Target(Home, Work, (12, 12), corner, topLift: 14));
+
     [Fact]
-    public void Only_left_corners_slide_in_from_the_left() =>
-        Assert.Equal(new[] { NotificationCorner.TopLeft, NotificationCorner.BottomLeft },
-            Enum.GetValues<NotificationCorner>().Where(NotificationPlacement.SlidesFromLeft));
+    public void The_lift_closes_the_extra_room_above_the_first_card()
+    {
+        // At 100 % Windows leaves 30 px above the first card and 16 px beside it.
+        Assert.Equal(30 - 16, NotificationPlacement.TopLift(96));
+        Assert.Equal(21, NotificationPlacement.TopLift(144));
+    }
+
+    [Theory]
+    [InlineData(NotificationCorner.TopLeft, SlideEdge.Left)]
+    [InlineData(NotificationCorner.BottomLeft, SlideEdge.Left)]
+    [InlineData(NotificationCorner.TopCenter, SlideEdge.Top)]
+    [InlineData(NotificationCorner.TopRight, SlideEdge.None)]
+    [InlineData(NotificationCorner.BottomRight, SlideEdge.None)]
+    public void Each_position_slides_through_its_own_edge(NotificationCorner corner, SlideEdge edge) =>
+        Assert.Equal(edge, NotificationPlacement.SlideEdgeFor(corner));
 
     [Fact]
     public void The_slide_starts_off_screen_ends_on_target_and_eases_out()
     {
-        Assert.Equal(-396, NotificationPlacement.SlideX(-396, 0, 0));
-        Assert.Equal(0, NotificationPlacement.SlideX(-396, 0, 1));
-        Assert.Equal(0, NotificationPlacement.SlideX(-396, 0, 1.5)); // overshooting time stays put
-        int half = NotificationPlacement.SlideX(-396, 0, 0.5);
+        Assert.Equal(-396, NotificationPlacement.SlidePosition(-396, 0, 0));
+        Assert.Equal(0, NotificationPlacement.SlidePosition(-396, 0, 1));
+        Assert.Equal(0, NotificationPlacement.SlidePosition(-396, 0, 1.5)); // overshooting time stays put
+        int half = NotificationPlacement.SlidePosition(-396, 0, 0.5);
         Assert.True(half > -198, "more than half way at half time (ease-out)");
         Assert.True(half < 0);
     }
+
+    [Fact]
+    public void Dropping_down_from_the_top_edge_ends_below_it() =>
+        Assert.Equal(12, NotificationPlacement.SlidePosition(-200, 12, 1));
 
     [Fact]
     public void Default_gap_scales_with_dpi() =>
@@ -91,5 +118,9 @@ public class NotificationPlacementTests
         var back = JsonSerializer.Deserialize<AppSettings>(json)!;
         Assert.Equal(NotificationCorner.BottomLeft, back.NotificationCorner);
         Assert.False(back.NotificationSound);
+
+        var centre = JsonSerializer.Deserialize<AppSettings>(
+            JsonSerializer.Serialize(new AppSettings { NotificationCorner = NotificationCorner.TopCenter }))!;
+        Assert.Equal(NotificationCorner.TopCenter, centre.NotificationCorner);
     }
 }

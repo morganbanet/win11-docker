@@ -21,9 +21,10 @@ internal static class Program
             case "--restore":
                 return Restore();
 
-            case "--write-icon": // development: regenerate the exe's icon file from UI/IconArt.cs
+            case "--write-icon": // development: --write-icon <file.ico> [Dark|Cafe] regenerates the exe's icon from UI/IconArt.cs
                 if (args.Length < 2) return 1;
-                File.WriteAllBytes(args[1], UI.IconArt.BuildIco());
+                var iconTheme = args.Length > 2 && Enum.TryParse<UI.WindowTheme>(args[2], true, out var t) ? t : UI.WindowTheme.Dark;
+                File.WriteAllBytes(args[1], UI.IconArt.BuildIco(iconTheme));
                 return 0;
 
             case "--dump-xaml": // development: --dump-xaml <process name> <file>
@@ -112,12 +113,19 @@ internal static class Program
             };
 
             Application.Run(context);
-            return 0;
         }
         finally
         {
             mutex.ReleaseMutex();
         }
+
+        // Everything is put back and saved. Parts of Windows the app used (UI Automation, audio,
+        // WPF's renderer) have been seen to keep the process alive while they unload, which left
+        // it running after "stopped" and blocked the installer from replacing the exe. Nothing is
+        // left to do, so end the process here.
+        Log.Write("exited");
+        Native.Win32.TerminateProcess(Native.Win32.GetCurrentProcess(), 0);
+        return 0;
     }
 
     /// <summary>Stops a running instance (if any) and removes the clipping from every taskbar.</summary>

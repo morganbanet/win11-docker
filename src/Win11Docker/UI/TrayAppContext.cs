@@ -60,7 +60,7 @@ internal sealed class TrayAppContext : ApplicationContext
 
         _icon = new NotifyIcon
         {
-            Icon = CreateIcon(),
+            Icon = CreateIcon(_settings.SettingsTheme),
             Text = "Win11 Docker",
             ContextMenuStrip = menu,
             Visible = true,
@@ -96,7 +96,15 @@ internal sealed class TrayAppContext : ApplicationContext
     private void Apply(AppSettings settings)
     {
         if (settings == _settings) return;
+        bool newTheme = settings.SettingsTheme != _settings.SettingsTheme;
         _settings = settings;
+        if (newTheme)
+        {
+            // The tray icon wears the settings theme too.
+            var old = _icon.Icon;
+            _icon.Icon = CreateIcon(settings.SettingsTheme);
+            old?.Dispose();
+        }
         _engine.UpdateSettings(settings);
         ApplyNotifications();
         if (_enabledItem.Checked != settings.Enabled) _enabledItem.Checked = settings.Enabled;
@@ -181,5 +189,5 @@ internal sealed class TrayAppContext : ApplicationContext
         base.Dispose(disposing);
     }
 
-    private static Icon CreateIcon() => IconArt.TrayIcon();
+    private static Icon CreateIcon(WindowTheme theme) => IconArt.TrayIcon(theme);
 }

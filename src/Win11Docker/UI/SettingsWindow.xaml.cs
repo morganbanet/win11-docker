@@ -25,6 +25,9 @@ public partial class SettingsWindow : W.Window
     private BitmapSource? _previewImage;  // the part of it shown in the preview
     private double _previewScale = 1;     // preview pixels per screen pixel
 
+    private WindowTheme? _iconTheme;      // the theme the icons were last drawn in
+    private WC.Image? _aboutIcon;
+
     public event Action<AppSettings>? SettingsChanged;
 
     private static readonly string[] Palette =
@@ -52,25 +55,91 @@ public partial class SettingsWindow : W.Window
     {
         _settings = settings;
         InitializeComponent();
-        AppIcon.Source = IconSource(64);
-        Icon = IconSource(32);
+        ApplyTheme();
         VersionText.Text = "v" + (typeof(SettingsWindow).Assembly.GetName().Version?.ToString(3) ?? "");
-        Preview.SizeChanged += (_, _) => RenderPreview(background: true);
+        Preview.SizeChanged += (_, _) =>
+        {
+            ClipPreview();
+            RenderPreview(background: true);
+        };
+        SourceInitialized += (_, _) => ApplyFrame();
+        StateChanged += (_, _) => OnStateChanged();
         Closed += (_, _) => _wallpaper?.Dispose();
         LoadWallpaper();
         TabShape.IsChecked = true;
     }
 
-    // ------------------------------------------------------------------ window chrome
-
-    private void OnDragTitle(object sender, W.Input.MouseButtonEventArgs e)
-    {
-        if (e.ButtonState == W.Input.MouseButtonState.Pressed) DragMove();
-    }
+    // ------------------------------------------------------------------ window chrome and theme
 
     private void OnMinimise(object sender, W.RoutedEventArgs e) => WindowState = W.WindowState.Minimized;
 
+    private void OnMaximise(object sender, W.RoutedEventArgs e) =>
+        WindowState = WindowState == W.WindowState.Maximized ? W.WindowState.Normal : W.WindowState.Maximized;
+
     private void OnClose(object sender, W.RoutedEventArgs e) => Close();
+
+    private static readonly W.Thickness RootMargin = new(26, 14, 26, 20);
+
+    private void OnStateChanged()
+    {
+        bool maximised = WindowState == W.WindowState.Maximized;
+        // A maximised window reaches past the screen by its (invisible) resize border.
+        const double overhang = 8;
+        Root.Margin = maximised
+            ? new W.Thickness(RootMargin.Left + overhang, RootMargin.Top + overhang, RootMargin.Right + overhang, RootMargin.Bottom + overhang)
+            : RootMargin;
+        MaximiseGlyph.Text = maximised ? "" : "";
+        MaximiseButton.ToolTip = maximised ? "Restore" : "Maximise";
+        W.Automation.AutomationProperties.SetName(MaximiseButton, maximised ? "Restore" : "Maximise");
+    }
+
+    /// <summary>Puts the chosen theme's colours and corners into the window's resources.</summary>
+    private void ApplyTheme()
+    {
+        SettingsTheme.Apply(Resources, _settings.SettingsTheme, _settings.SettingsRoundedCorners);
+        if (_iconTheme != _settings.SettingsTheme)
+        {
+            // The icon wears the theme too: in the title bar, on the taskbar button and on the About page.
+            _iconTheme = _settings.SettingsTheme;
+            AppIcon.Source = IconSource(64);
+            Icon = IconSource(32);
+            if (_aboutIcon is not null) _aboutIcon.Source = IconSource(256);
+        }
+        ApplyToastShape();
+        ClipPreview();
+        ApplyFrame();
+    }
+
+    /// <summary>The little notification cards on the Notifications page follow that page's corners switch.</summary>
+    private void ApplyToastShape()
+    {
+        bool round = !_settings.NotificationSquareCorners;
+        Resources["RadiusToast"] = new W.CornerRadius(round ? 5 : 0);
+        Resources["RadiusToastRing"] = new W.CornerRadius(round ? 9 : 0);
+    }
+
+    /// <summary>Windows draws the frame: rounded or square corners, a dark or light border.</summary>
+    private void ApplyFrame()
+    {
+        nint hwnd = new WindowInteropHelper(this).Handle;
+        if (hwnd == 0) return;
+        int corners = _settings.SettingsRoundedCorners ? Win32.DWMWCP_ROUND : Win32.DWMWCP_DONOTROUND;
+        Win32.DwmSetWindowAttribute(hwnd, Win32.DWMWA_WINDOW_CORNER_PREFERENCE, ref corners, sizeof(int));
+        int dark = SettingsTheme.IsDark(_settings.SettingsTheme) ? 1 : 0;
+        Win32.DwmSetWindowAttribute(hwnd, Win32.DWMWA_USE_IMMERSIVE_DARK_MODE, ref dark, sizeof(int));
+        var edge = SettingsTheme.Colour(SettingsTheme.Edge(_settings.SettingsTheme));
+        int colorref = edge.R | (edge.G << 8) | (edge.B << 16);
+        Win32.DwmSetWindowAttribute(hwnd, Win32.DWMWA_BORDER_COLOR, ref colorref, sizeof(int));
+    }
+
+    /// <summary>Keeps the wallpaper inside the preview's (rounded or square) frame.</summary>
+    private void ClipPreview()
+    {
+        double w = Preview.ActualWidth, h = Preview.ActualHeight;
+        if (w < 1 || h < 1) return;
+        double r = _settings.SettingsRoundedCorners ? 15 : 0;
+        Preview.Clip = new WM.RectangleGeometry(new W.Rect(0, 0, w, h), r, r);
+    }
 
     private void OnTab(object sender, W.RoutedEventArgs e)
     {
@@ -99,6 +168,7 @@ public partial class SettingsWindow : W.Window
             case "Look": BuildLook(); break;
             case "Behaviour": BuildBehaviour(); break;
             case "Notifications": BuildNotifications(); break;
+            case "Theme": BuildTheme(); break;
             default: BuildAbout(); break;
         }
     }
@@ -151,62 +221,89 @@ public partial class SettingsWindow : W.Window
         Page.Children.Add(grid);
     }
 
-    private static readonly (NotificationCorner Corner, string Name, W.HorizontalAlignment H, W.VerticalAlignment V)[] Corners =
+    private static readonly (NotificationCorner Corner, string Name, string Motion, W.HorizontalAlignment H, W.VerticalAlignment V)[] Corners =
     {
-        (NotificationCorner.TopLeft, "Top left", W.HorizontalAlignment.Left, W.VerticalAlignment.Top),
-        (NotificationCorner.TopRight, "Top right", W.HorizontalAlignment.Right, W.VerticalAlignment.Top),
-        (NotificationCorner.BottomLeft, "Bottom left", W.HorizontalAlignment.Left, W.VerticalAlignment.Bottom),
-        (NotificationCorner.BottomRight, "Bottom right", W.HorizontalAlignment.Right, W.VerticalAlignment.Bottom),
+        (NotificationCorner.TopLeft, "Top left", "Slides in from the left edge of the screen, and back out through it.",
+            W.HorizontalAlignment.Left, W.VerticalAlignment.Top),
+        (NotificationCorner.TopCenter, "Top centre", "Drops down from the top edge of the screen, and slides back up.",
+            W.HorizontalAlignment.Center, W.VerticalAlignment.Top),
+        (NotificationCorner.TopRight, "Top right", "Windows' own slide, in from the right and back out.",
+            W.HorizontalAlignment.Right, W.VerticalAlignment.Top),
+        (NotificationCorner.BottomLeft, "Bottom left", "Slides in from the left edge of the screen, and back out through it.",
+            W.HorizontalAlignment.Left, W.VerticalAlignment.Bottom),
+        (NotificationCorner.BottomRight, "Bottom right", "Where Windows puts them. Win11 Docker leaves them alone.",
+            W.HorizontalAlignment.Right, W.VerticalAlignment.Bottom),
     };
 
     private void BuildNotifications()
     {
-        // Where: a small screen with a choice in each corner.
+        // Where: a little screen with a notification card in each place they can go.
         var where = TileBorder();
         var stack = new WC.StackPanel();
         stack.Children.Add(Caps("POSITION"));
-        stack.Children.Add(new WC.TextBlock { Text = "Where notifications pop up", FontSize = 15, FontWeight = W.FontWeights.SemiBold, Margin = new W.Thickness(0, 4, 0, 0) });
-        stack.Children.Add(Muted("Pick a corner of the screen. Bottom right is where Windows puts them.", 12));
+        stack.Children.Add(Heading("Where notifications pop up"));
+        stack.Children.Add(Muted("Click a spot on the screen.", 12));
 
-        var screen = new WC.Grid { Width = 420, Height = 210, HorizontalAlignment = W.HorizontalAlignment.Left, Margin = new W.Thickness(0, 14, 0, 0) };
-        var face = new WC.Border
-        {
-            CornerRadius = new W.CornerRadius(12), BorderThickness = new W.Thickness(1),
-            BorderBrush = (WM.Brush)FindResource("TileEdge"), Background = Brush("#14171D"),
-        };
+        var row = new WC.DockPanel { Margin = new W.Thickness(0, 14, 0, 0) };
+        var screen = new WC.Grid { Width = 440, Height = 236, VerticalAlignment = W.VerticalAlignment.Top };
+        var face = new WC.Border { BorderThickness = new W.Thickness(1) };
+        face.SetResourceReference(WC.Border.CornerRadiusProperty, "RadiusScreen");
+        face.SetResourceReference(WC.Border.BorderBrushProperty, "TileEdge");
+        face.SetResourceReference(WC.Border.BackgroundProperty, "ScreenFace");
         if (ScreenSource() is { } wallpaper)
-            face.Background = new WM.ImageBrush(wallpaper) { Stretch = WM.Stretch.UniformToFill, Opacity = 0.8 };
+            face.Background = new WM.ImageBrush(wallpaper) { Stretch = WM.Stretch.UniformToFill };
         screen.Children.Add(face);
         // The taskbar along the bottom, for orientation.
         screen.Children.Add(new WC.Border
         {
-            Height = 10, Width = 120, CornerRadius = new W.CornerRadius(5), Background = Brush("#1F1F1F", 230),
-            VerticalAlignment = W.VerticalAlignment.Bottom, Margin = new W.Thickness(0, 0, 0, 5),
+            Height = 12, Width = 150, CornerRadius = new W.CornerRadius(_settings.CornerRadius > 0 ? 4 : 0),
+            Background = Brush("#1F1F1F", 235), VerticalAlignment = W.VerticalAlignment.Bottom, Margin = new W.Thickness(0, 0, 0, 5),
         });
-        foreach (var (corner, name, h, v) in Corners)
+
+        var name = new WC.TextBlock { FontSize = 18, FontWeight = W.FontWeights.SemiBold };
+        var motion = Muted("", 12.5);
+        void Describe(NotificationCorner corner)
         {
-            var choice = new WC.RadioButton
-            {
-                Content = name, GroupName = "corner", IsChecked = _settings.NotificationCorner == corner,
-                Style = (W.Style)FindResource("Segment"), Margin = new W.Thickness(0),
-            };
-            W.Automation.AutomationProperties.SetName(choice, "Notifications " + name);
-            choice.Checked += (_, _) => Report(_settings with { NotificationCorner = corner });
-            // A dark backing keeps the label readable on any wallpaper.
-            screen.Children.Add(new WC.Border
-            {
-                Child = choice, Background = Brush("#14171D", 200), CornerRadius = new W.CornerRadius(18),
-                HorizontalAlignment = h, VerticalAlignment = v, Margin = new W.Thickness(10, 10, 10, 20),
-            });
+            var c = Corners.FirstOrDefault(x => x.Corner == corner);
+            name.Text = c.Name;
+            motion.Text = c.Motion;
         }
-        stack.Children.Add(screen);
+
+        foreach (var (corner, label, _, h, v) in Corners)
+        {
+            var spot = new WC.RadioButton
+            {
+                GroupName = "corner", IsChecked = _settings.NotificationCorner == corner, ToolTip = label,
+                Style = (W.Style)FindResource("Spot"), HorizontalAlignment = h, VerticalAlignment = v,
+                Margin = new W.Thickness(14, 14, 14, v == W.VerticalAlignment.Bottom ? 24 : 14),
+            };
+            W.Automation.AutomationProperties.SetName(spot, "Notifications " + label);
+            spot.Checked += (_, _) =>
+            {
+                Report(_settings with { NotificationCorner = corner });
+                Describe(corner);
+            };
+            screen.Children.Add(spot);
+        }
+        WC.DockPanel.SetDock(screen, WC.Dock.Left);
+        row.Children.Add(screen);
+
+        var about = new WC.StackPanel { Margin = new W.Thickness(24, 6, 0, 0), VerticalAlignment = W.VerticalAlignment.Top };
+        about.Children.Add(Caps("CHOSEN"));
+        name.Margin = new W.Thickness(0, 4, 0, 0);
+        about.Children.Add(name);
+        about.Children.Add(motion);
+        row.Children.Add(about);
+        Describe(_settings.NotificationCorner);
+
+        stack.Children.Add(row);
         where.Child = stack;
         Page.Children.Add(where);
 
+        var grid = Columns();
         var sound = (WC.Border)SwitchTile("SOUND", "Play the Win11 Docker chime",
             "Instead of Windows' sound, whenever a notification pops up",
             _settings.NotificationSound, v => Report(_settings with { NotificationSound = v }));
-        sound.Margin = new W.Thickness(0, 0, 0, 10);
         if (sound.Child is WC.DockPanel { Children.Count: > 1 } dock && dock.Children[1] is WC.StackPanel text)
         {
             var play = Ghost("Play it", PlayChime);
@@ -214,18 +311,86 @@ public partial class SettingsWindow : W.Window
             play.Margin = new W.Thickness(0, 10, 0, 0);
             text.Children.Add(play);
         }
-        Page.Children.Add(sound);
+        grid.Children.Add(sound);
+        grid.Children.Add(SwitchTile("CORNERS", "Rounded corners",
+            "Windows' rounded pop-ups. Off makes them square.",
+            !_settings.NotificationSquareCorners, v =>
+            {
+                Report(_settings with { NotificationSquareCorners = !v });
+                ApplyToastShape();
+            }));
+        Page.Children.Add(grid);
 
-        var corners = (WC.Border)SwitchTile("CORNERS", "Square corners",
-            "Notifications pop up without rounded corners",
-            _settings.NotificationSquareCorners, v => Report(_settings with { NotificationSquareCorners = v }));
-        corners.Margin = new W.Thickness(0, 0, 0, 10);
-        Page.Children.Add(corners);
-
-        Page.Children.Add(Note("In the left corners notifications slide in from the left edge and leave through it. " +
-                               "With Do Not Disturb on, notifications go straight to the notification centre, without a " +
+        Page.Children.Add(Note("With Do Not Disturb on, notifications go straight to the notification centre, without a " +
                                "sound. Square corners load a small Win11 Docker component into the Windows process that " +
-                               "shows notifications. Exiting Win11 Docker puts Windows' own corner, corners and sounds back."));
+                               "shows notifications. Exiting Win11 Docker puts Windows' own position, corners and sounds back."));
+    }
+
+    private void BuildTheme()
+    {
+        Page.Children.Add(Note("How this settings window looks. The taskbar keeps its own look, on the Look page."));
+
+        var cards = Columns();
+        foreach (var theme in SettingsTheme.All)
+        {
+            var card = new WC.RadioButton
+            {
+                GroupName = "theme", IsChecked = _settings.SettingsTheme == theme,
+                Style = (W.Style)FindResource("Card"), Margin = new W.Thickness(0, 0, 10, 10),
+                Content = ThemeCardContent(theme),
+            };
+            W.Automation.AutomationProperties.SetName(card, SettingsTheme.Name(theme) + " theme");
+            card.Checked += (_, _) =>
+            {
+                if (_settings.SettingsTheme == theme) return;
+                Report(_settings with { SettingsTheme = theme });
+                ApplyTheme();
+            };
+            cards.Children.Add(card);
+        }
+        Page.Children.Add(cards);
+
+        var shape = Columns();
+        shape.Children.Add(SwitchTile("CORNERS", "Rounded corners",
+            "The window, its tiles, tabs, buttons and switches. Off makes them all square.",
+            _settings.SettingsRoundedCorners, v =>
+            {
+                Report(_settings with { SettingsRoundedCorners = v });
+                ApplyTheme();
+            }));
+        Page.Children.Add(shape);
+    }
+
+    /// <summary>A theme's name, description and a small picture of a window in its colours.</summary>
+    private W.UIElement ThemeCardContent(WindowTheme theme)
+    {
+        string[] c = SettingsTheme.Swatches(theme); // background, tile, accent from, accent to, text
+        var stack = new WC.StackPanel();
+        stack.Children.Add(Heading(SettingsTheme.Name(theme)));
+        stack.Children.Add(Muted(SettingsTheme.Description(theme), 12));
+
+        // The picture: a window with a tile, a switch and two lines of text.
+        var window = new WC.Border { Height = 74, Margin = new W.Thickness(0, 12, 0, 0), Padding = new W.Thickness(10), Background = Brush(c[0]) };
+        window.SetResourceReference(WC.Border.CornerRadiusProperty, "RadiusScreen");
+        var tile = new WC.Border { Background = Brush(c[1]), Padding = new W.Thickness(10, 8, 10, 8) };
+        tile.SetResourceReference(WC.Border.CornerRadiusProperty, "RadiusCard");
+        var inside = new WC.DockPanel();
+        var toggle = new WC.Border
+        {
+            Width = 30, Height = 16, VerticalAlignment = W.VerticalAlignment.Center,
+            Background = new WM.LinearGradientBrush(SettingsTheme.Colour(c[2]), SettingsTheme.Colour(c[3]), 0),
+        };
+        toggle.SetResourceReference(WC.Border.CornerRadiusProperty, "RadiusKnob");
+        WC.DockPanel.SetDock(toggle, WC.Dock.Right);
+        inside.Children.Add(toggle);
+        var lines = new WC.StackPanel { VerticalAlignment = W.VerticalAlignment.Center };
+        lines.Children.Add(new WC.Border { Height = 6, Width = 90, HorizontalAlignment = W.HorizontalAlignment.Left, Background = Brush(c[4], 220), CornerRadius = new W.CornerRadius(3) });
+        lines.Children.Add(new WC.Border { Height = 5, Width = 140, HorizontalAlignment = W.HorizontalAlignment.Left, Margin = new W.Thickness(0, 6, 0, 0), Background = Brush(c[4], 110), CornerRadius = new W.CornerRadius(2.5) });
+        inside.Children.Add(lines);
+        tile.Child = inside;
+        window.Child = tile;
+        stack.Children.Add(window);
+        return stack;
     }
 
     private static void PlayChime() => NotificationSound.Play();
@@ -250,7 +415,8 @@ public partial class SettingsWindow : W.Window
     {
         var hero = TileBorder();
         var row = new WC.StackPanel { Orientation = WC.Orientation.Horizontal };
-        row.Children.Add(new WC.Image { Source = IconSource(256), Width = 84, Height = 84, Margin = new W.Thickness(0, 0, 20, 0) });
+        _aboutIcon = new WC.Image { Source = IconSource(256), Width = 84, Height = 84, Margin = new W.Thickness(0, 0, 20, 0) };
+        row.Children.Add(_aboutIcon);
         var text = new WC.StackPanel { VerticalAlignment = W.VerticalAlignment.Center };
         text.Children.Add(new WC.TextBlock { Text = "Win11 Docker", FontSize = 24, FontWeight = W.FontWeights.Bold });
         text.Children.Add(Muted(VersionText.Text + " · your taskbar, as a dock", 13));
@@ -408,14 +574,26 @@ public partial class SettingsWindow : W.Window
 
     // ------------------------------------------------------------------ building blocks
 
-    private WC.Border TileBorder() => new()
+    // Colours and corners are resource references, so a theme or corners change applies to the page as it is.
+
+    private static WC.Border TileBorder()
     {
-        Background = (WM.Brush)FindResource("Tile"),
-        BorderBrush = (WM.Brush)FindResource("TileEdge"),
-        BorderThickness = new W.Thickness(1),
-        CornerRadius = new W.CornerRadius(14),
-        Padding = new W.Thickness(18, 16, 18, 16),
-        Margin = new W.Thickness(0, 0, 0, 10),
+        var tile = new WC.Border
+        {
+            BorderThickness = new W.Thickness(1),
+            Padding = new W.Thickness(18, 16, 18, 16),
+            Margin = new W.Thickness(0, 0, 0, 10),
+        };
+        tile.SetResourceReference(WC.Border.BackgroundProperty, "Tile");
+        tile.SetResourceReference(WC.Border.BorderBrushProperty, "TileEdge");
+        tile.SetResourceReference(WC.Border.CornerRadiusProperty, "RadiusTile");
+        return tile;
+    }
+
+    private static WC.TextBlock Heading(string text) => new()
+    {
+        Text = text, FontSize = 15, FontWeight = W.FontWeights.SemiBold, Margin = new W.Thickness(0, 4, 0, 0),
+        TextWrapping = W.TextWrapping.Wrap,
     };
 
     private static WC.Primitives.UniformGrid Columns() => new() { Columns = 2 };
@@ -426,7 +604,7 @@ public partial class SettingsWindow : W.Window
         tile.Margin = new W.Thickness(0, 0, 10, 10);
         var stack = new WC.StackPanel();
         stack.Children.Add(Caps(tag));
-        stack.Children.Add(new WC.TextBlock { Text = title, FontSize = 15, FontWeight = W.FontWeights.SemiBold, Margin = new W.Thickness(0, 4, 0, 0) });
+        stack.Children.Add(Heading(title));
         stack.Children.Add(Muted(hint, 12));
         var slider = SliderRow(min, max, value, unit, changed);
         if (slider is WC.Grid g) W.Automation.AutomationProperties.SetName(g.Children[0], title);
@@ -448,7 +626,7 @@ public partial class SettingsWindow : W.Window
         dock.Children.Add(sw);
         var stack = new WC.StackPanel { Margin = new W.Thickness(0, 0, 12, 0) };
         stack.Children.Add(Caps(tag));
-        stack.Children.Add(new WC.TextBlock { Text = title, FontSize = 15, FontWeight = W.FontWeights.SemiBold, Margin = new W.Thickness(0, 4, 0, 0), TextWrapping = W.TextWrapping.Wrap });
+        stack.Children.Add(Heading(title));
         stack.Children.Add(Muted(hint, 12));
         dock.Children.Add(stack);
         tile.Child = dock;
@@ -515,19 +693,21 @@ public partial class SettingsWindow : W.Window
         return b;
     }
 
-    private WC.TextBlock Caps(string text) => new()
+    private static WC.TextBlock Caps(string text)
     {
-        Text = text, FontSize = 10.5, FontWeight = W.FontWeights.Bold,
-        Foreground = (WM.Brush)FindResource("Faint"),
-    };
+        var t = new WC.TextBlock { Text = text, FontSize = 10.5, FontWeight = W.FontWeights.Bold };
+        t.SetResourceReference(WC.TextBlock.ForegroundProperty, "Faint");
+        return t;
+    }
 
-    private WC.TextBlock Muted(string text, double size) => new()
+    private static WC.TextBlock Muted(string text, double size)
     {
-        Text = text, FontSize = size, TextWrapping = W.TextWrapping.Wrap,
-        Foreground = (WM.Brush)FindResource("Muted"), Margin = new W.Thickness(0, 2, 0, 0),
-    };
+        var t = new WC.TextBlock { Text = text, FontSize = size, TextWrapping = W.TextWrapping.Wrap, Margin = new W.Thickness(0, 2, 0, 0) };
+        t.SetResourceReference(WC.TextBlock.ForegroundProperty, "Muted");
+        return t;
+    }
 
-    private WC.TextBlock Note(string text)
+    private static WC.TextBlock Note(string text)
     {
         var t = Muted(text, 12.5);
         t.Margin = new W.Thickness(2, 2, 0, 14);
@@ -721,9 +901,9 @@ public partial class SettingsWindow : W.Window
         return frame;
     }
 
-    private static BitmapSource IconSource(int size)
+    private BitmapSource IconSource(int size)
     {
-        using var bmp = IconArt.Draw(size);
+        using var bmp = IconArt.Draw(size, _settings.SettingsTheme);
         return ToSource(bmp);
     }
 

@@ -20,8 +20,10 @@ white icons.
   only the tray pill comes up. Win key and notifications bring up both.
 - Optionally, the tray pill stays hidden until you point at its place; it slides up, and away
   again when you leave.
-- Windows' notification pop-ups can appear in any corner of the screen (top left by default), with
-  their own chime, and optionally with square corners.
+- Windows' notification pop-ups can appear in any corner of the screen (top left by default) or
+  drop down from the top centre, with their own chime, and with rounded or square corners.
+- The settings window comes in two themes, Dark and Cafe, with or without rounded corners, and
+  the icon follows the theme.
 - Exiting puts the taskbar, the notification corner, corners and sound back.
 
 ## Download
@@ -85,26 +87,29 @@ the icons in colour, nothing is loaded into Explorer.
 ## Notifications
 
 The **Notifications** tab picks the corner of the screen where Windows' notification pop-ups
-appear: top left (the default), top right, bottom left, or bottom right, which is where Windows
-puts them and leaves them alone. They keep the same gap from the corner that Windows gives them.
+appear: top left (the default), top centre, top right, bottom left, or bottom right, which is where
+Windows puts them and leaves them alone. They keep the same gap from the side of the screen that
+Windows gives them. Along the top they sit as close to the top edge as to the side (Windows' pop-up
+leaves extra room above its first card, which Win11 Docker takes up).
 
 In the left corners notifications slide in from the left edge of the screen and leave through it
-again, the way they come and go through the right edge in Windows' own corner.
+again, the way they come and go through the right edge in Windows' own corner. At the top centre
+they slide down from the top edge and back up through it, like a toast.
 
 **Play the Win11 Docker chime** (on by default) plays a short chime of its own whenever a
 notification pops up, instead of Windows' sound. With Do Not Disturb on, notifications go straight
 to the notification centre and nothing plays.
 
-**Square corners** (off by default) gives the pop-ups square corners instead of Windows' rounded
-ones.
+**Rounded corners** (on by default) keeps Windows' rounded pop-ups; switch it off for square
+corners.
 
 **How:** Windows shows notifications in one pop-up window of its own, which it uncloaks for each
 notification in the bottom-right corner. Win11 Docker watches for that window and moves it. For
-the left corners it keeps the window hidden and just off the screen's left edge while Windows'
-own slide (from the right, inside the window) plays, then slides the window in from the edge.
-Windows gives no sign when a notification starts to leave, so Win11 Docker watches the cards
-inside the pop-up through UI Automation; when one starts sliding right, it cuts the card out of the
-window and slides a picture of it out through the left edge instead.
+the left corners (and the top centre) it keeps the window hidden and just off the screen's left
+(or top) edge while Windows' own slide (from the right, inside the window) plays, then slides the
+window in from the edge. Windows gives no sign when a notification starts to leave, so Win11 Docker
+watches the cards inside the pop-up through UI Automation; when one starts sliding right, it cuts
+the card out of the window and slides a picture of it out through the left (or top) edge instead.
 
 Square corners use the same component as the taskbar look, loaded into ShellExperienceHost (the
 Windows process that shows notifications) only once the option is on. It sets the corner radius of
@@ -146,6 +151,13 @@ Every change applies to the taskbar immediately, and the preview at the top of t
 follows along. The **Behaviour** tab has the on/off switch, Start with Windows, hiding the tray pill
 until hovered, revealing pills one at a time when the taskbar auto-hides, and spreading the pills
 into a full bar while a window is maximised.
+
+The **Theme** tab changes how the settings window itself looks (the taskbar keeps its own look):
+**Dark**, deep ink with the icon's blue and mint, or **Cafe**, latte and cream with caramel
+accents. The tray icon and the window's icon switch with it. **Rounded corners** rounds the
+window, its tiles, tabs, buttons and switches; off makes them all square. The window's own
+corners are drawn by Windows, so they are rounded wherever Windows rounds windows. It is an
+ordinary window, so it drags, snaps and maximises like any other.
 
 ![The Behaviour tab: switches for Win11 Docker on, Start with Windows, hide the tray until hovered, reveal pills one at a time, and full bar when maximised](docs/settings-behaviour.png)
 

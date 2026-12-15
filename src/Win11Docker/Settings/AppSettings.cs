@@ -28,6 +28,11 @@ public sealed record AppSettings
     /// <summary>Notification pop-ups get square corners instead of Windows' rounded ones.</summary>
     public bool NotificationSquareCorners { get; init; }
 
+    /// <summary>The look of the settings window itself.</summary>
+    public UI.WindowTheme SettingsTheme { get; init; } = UI.WindowTheme.Dark;
+    /// <summary>Rounded corners on the settings window and everything in it (off: all square).</summary>
+    public bool SettingsRoundedCorners { get; init; } = true;
+
     /// <summary>Background colour / transparency of the taskbar, per situation.</summary>
     public AppearanceSettings Appearance { get; init; } = new();
 
@@ -90,5 +95,6 @@ public sealed record AppSettings
         EdgeMargin = Math.Clamp(EdgeMargin, 0, 60),
         Appearance = (Appearance ?? new AppearanceSettings()).Sanitised(),
         NotificationCorner = Enum.IsDefined(NotificationCorner) ? NotificationCorner : NotificationCorner.TopLeft,
+        SettingsTheme = Enum.IsDefined(SettingsTheme) ? SettingsTheme : UI.WindowTheme.Dark,
     };
 }

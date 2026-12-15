@@ -5,15 +5,18 @@ using Win11Docker.Taskbar;
 
 namespace Win11Docker.Notifications;
 
-/// <summary>A picture of a leaving notification card, sliding out past the left screen edge.</summary>
+/// <summary>A picture of a leaving notification card, sliding out past the left (or top) screen edge.</summary>
 internal sealed class OutgoingCard : IDisposable
 {
     private readonly PictureForm _form;
+    private readonly bool _up;
     private readonly int _x, _y, _width, _height, _edge;
     private nint _memoryDc, _bitmap, _previous;
 
-    public OutgoingCard(RectI card, Bitmap photo, int edge, int radius)
+    /// <param name="edge">The screen edge's x (sliding left) or y (sliding up).</param>
+    public OutgoingCard(RectI card, Bitmap photo, SlideEdge direction, int edge, int radius)
     {
+        _up = direction == SlideEdge.Top;
         _x = card.Left;
         _y = card.Top;
         _width = card.Width;
@@ -54,22 +57,24 @@ internal sealed class OutgoingCard : IDisposable
         _form.Show();
     }
 
-    /// <summary>0 = where the card rested, 1 = entirely past the left edge.</summary>
+    /// <summary>0 = where the card rested, 1 = entirely past the edge.</summary>
     public void SetProgress(double progress)
     {
-        int travel = _x + _width - _edge;
-        int left = _x - (int)Math.Round(Math.Clamp(progress, 0, 1) * travel);
+        // Along the slide: x sliding left, y sliding up.
+        int start = _up ? _y : _x, length = _up ? _height : _width;
+        int travel = start + length - _edge;
+        int at = start - (int)Math.Round(Math.Clamp(progress, 0, 1) * travel);
         // Whatever has passed the edge is cut off rather than drawn beyond it (another monitor may be there).
-        int skip = Math.Max(0, _edge - left);
-        int visible = _width - skip;
+        int skip = Math.Max(0, _edge - at);
+        int visible = length - skip;
         if (visible <= 0)
         {
             Win32.ShowWindow(_form.Handle, Win32.SW_HIDE);
             return;
         }
-        var destination = new Win32.POINT { X = left + skip, Y = _y };
-        var size = new Win32.SIZE { Cx = visible, Cy = _height };
-        var source = new Win32.POINT { X = skip, Y = 0 };
+        var destination = _up ? new Win32.POINT { X = _x, Y = at + skip } : new Win32.POINT { X = at + skip, Y = _y };
+        var size = _up ? new Win32.SIZE { Cx = _width, Cy = visible } : new Win32.SIZE { Cx = visible, Cy = _height };
+        var source = _up ? new Win32.POINT { X = 0, Y = skip } : new Win32.POINT { X = skip, Y = 0 };
         var blend = new Win32.BLENDFUNCTION { SourceConstantAlpha = 255, AlphaFormat = 1 /* per-pixel alpha */ };
         Win32.UpdateLayeredWindow(_form.Handle, 0, ref destination, ref size, _memoryDc, ref source, 0,
                                   ref blend, Win32.ULW_ALPHA);
