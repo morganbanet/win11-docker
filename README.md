@@ -26,8 +26,15 @@ white icons.
 
 ## Download
 
-Get the latest version from [Releases](https://github.com/morganbanet/win11-docker/releases/latest),
-unzip it and run `Win11Docker.exe`. Windows 11, x64.
+Get the latest version from [Releases](https://github.com/morganbanet/win11-docker/releases/latest).
+Windows 11, x64.
+
+- **Installer** (`...-setup.exe`): installs for your account only, with no admin prompt, into
+  `%LocalAppData%\Programs\Win11 Docker`. It adds a Start menu shortcut, can start Win11 Docker
+  when you sign in, and shows up in Installed apps. Installing over an older version quits that
+  one first. Uninstalling quits Win11 Docker, puts the taskbar, notifications and sounds back,
+  removes its start-up entry and deletes its files; your settings are kept.
+- **Zip**: unzip it and run `Win11Docker.exe`. Nothing is installed.
 
 ## Taskbar colour, transparency and blur
 
@@ -152,6 +159,14 @@ into a full bar while a window is maximised.
 
 Settings live in `%AppData%\Win11Docker\settings.json`, the log of the last run in
 `%LocalAppData%\Win11Docker\dock.log`.
+
+The installer needs [Inno Setup 6](https://jrsoftware.org/isinfo.php) (`winget install
+JRSoftware.InnoSetup`). This publishes a self-contained exe and builds
+`installer\Output\Win11Docker-v<version>-win-x64-setup.exe`:
+
+```powershell
+powershell -ExecutionPolicy Bypass -File installer\build-installer.ps1
+```
 
 ## If something goes wrong
 

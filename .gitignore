@@ -4,4 +4,5 @@ obj/
 *.user
 TestResults/
 publish/
+installer/Output/
 native/**/bin/
