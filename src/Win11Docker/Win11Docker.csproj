@@ -16,7 +16,7 @@
          the restore and watchdog verbs, which never initialise WinForms. -->
     <!-- WPF0001: Fluent theme (ThemeMode) is marked experimental. -->
     <NoWarn>$(NoWarn);WFO0003;WPF0001</NoWarn>
-    <Version>0.3.0</Version>
+    <Version>0.4.0</Version>
     <Product>Win11 Docker</Product>
     <AssemblyTitle>Win11 Docker</AssemblyTitle>
     <SatelliteResourceLanguages>en</SatelliteResourceLanguages>
