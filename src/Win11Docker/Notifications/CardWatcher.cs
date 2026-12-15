@@ -26,6 +26,7 @@ internal sealed class CardWatcher : IDisposable
     private readonly AutoResetEvent _wake = new(false);
     private volatile bool _stop;
     private nint _window;       // the pop-up window to watch, 0 = none
+    private RectI _lastWindow;  // its rectangle at the last poll
     private volatile bool _steady;  // the window is where it belongs (not sliding in), so cards can be photographed
 
     private IUIAutomation? _uia;
@@ -36,7 +37,8 @@ internal sealed class CardWatcher : IDisposable
     private sealed class Card
     {
         public RectI Rect;          // screen rectangle last seen
-        public int RestX = int.MaxValue; // smallest x inside the window: where it sits at rest
+        public int RestX = int.MaxValue; // smallest x inside the window while at rest: where it sits
+        public int StillPolls;      // polls in a row it has not moved, with the window steady
         public Bitmap? Photo;
         public RectI PhotoRect;
         public long PhotoAt;
@@ -119,6 +121,11 @@ internal sealed class CardWatcher : IDisposable
         long now = Environment.TickCount64;
         int dpi = Math.Max(96, (int)Win32.GetDpiForWindow(window));
         int threshold = 24 * dpi / 96;
+        // The window is where it belongs and did not move since the last poll. While it slides in,
+        // UI Automation reports the cards a poll or so behind it, which would put their resting
+        // place further left than it really is.
+        bool windowStill = _steady && win == _lastWindow;
+        _lastWindow = win;
 
         foreach (var c in _cards) c.Seen = false;
         foreach (var rect in found)
@@ -131,14 +138,17 @@ internal sealed class CardWatcher : IDisposable
 
             int x = rect.Left - win.Left;
             int lastX = card.Rect.Left - win.Left;
-            bool still = rect == card.Rect;
+            bool still = rect == card.Rect && windowStill;
+            card.StillPolls = still ? card.StillPolls + 1 : 0;
             card.Rect = rect;
             if (card.Leaving) continue;
-            card.RestX = Math.Min(card.RestX, x);
+            // Only settled positions count as at rest: a few polls without any movement.
+            bool atRest = card.StillPolls >= 3;
+            if (atRest) card.RestX = Math.Min(card.RestX, x);
 
             // Moving right, well past where it rests (pressing a card shrinks it a little, which
             // moves its left edge right too, but not this far): it is leaving.
-            if (x > card.RestX + threshold && x > lastX + 1 && card.Photo is not null)
+            if (card.Photo is not null && x > card.RestX + threshold && x > lastX + 1)
             {
                 card.Leaving = true;
                 card.LeftAt = now;
@@ -148,7 +158,7 @@ internal sealed class CardWatcher : IDisposable
             }
 
             // At rest and steady: keep a fresh photo of it.
-            if (still && x == card.RestX && _steady && now - card.PhotoAt > 400)
+            if (atRest && x == card.RestX && now - card.PhotoAt > 400)
                 TakePhoto(card, rect, dpi);
         }
 

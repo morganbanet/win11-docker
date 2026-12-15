@@ -323,6 +323,7 @@ internal sealed class NotificationMover : IDisposable
                                   win.Width, card.Bottom - win.Top + margin));
             ApplyRegion(hwnd);
 
+            Log.Write($"notifications: a card is leaving from {card}; sliding it out to the left");
             var monitor = Win32.MonitorRect(hwnd);
             var outgoing = new OutgoingCard(card, photo, monitor.Left, _squareCorners ? 0 : 8 * dpi / 96);
             _outgoing.Add((outgoing, Stopwatch.StartNew()));
