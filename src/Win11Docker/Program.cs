@@ -26,6 +26,16 @@ internal static class Program
                 File.WriteAllBytes(args[1], UI.IconArt.BuildIco());
                 return 0;
 
+            case "--dump-xaml": // development: --dump-xaml <process name> <file>
+            {
+                if (args.Length < 3) return 1;
+                Log.Init(logPath);
+                var process = System.Diagnostics.Process.GetProcessesByName(args[1])
+                    .FirstOrDefault(p => p.SessionId == System.Diagnostics.Process.GetCurrentProcess().SessionId);
+                if (process is null) return 2;
+                return AppearanceClient.DumpTree((uint)process.Id, Path.GetFullPath(args[2])) ? 0 : 3;
+            }
+
             case "--watchdog":
                 return args.Length > 1 && int.TryParse(args[1], out int pid) ? Watchdog.Run(pid) : 1;
 
@@ -130,6 +140,8 @@ internal static class Program
         }
         TaskbarShaper.ResetAll();
         AppearanceClient.RestoreAll();
+        Notifications.NotificationSound.Restore();
+        Notifications.NotificationMover.RevealAll();
         return 0;
     }
 

@@ -60,6 +60,8 @@ internal static class Watchdog
         {
             TaskbarShaper.ResetAll();
             AppearanceClient.RestoreAll();
+            Notifications.NotificationSound.Restore();
+            Notifications.NotificationMover.RevealAll();
         }
         finally
         {

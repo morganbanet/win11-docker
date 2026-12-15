@@ -2,6 +2,7 @@ using System.Diagnostics;
 using System.Windows.Interop;
 using System.Windows.Media.Imaging;
 using Win11Docker.Native;
+using Win11Docker.Notifications;
 using Win11Docker.Settings;
 using Win11Docker.Taskbar;
 using W = System.Windows;
@@ -97,6 +98,7 @@ public partial class SettingsWindow : W.Window
             case "Shape": BuildShape(); break;
             case "Look": BuildLook(); break;
             case "Behaviour": BuildBehaviour(); break;
+            case "Notifications": BuildNotifications(); break;
             default: BuildAbout(); break;
         }
     }
@@ -147,6 +149,101 @@ public partial class SettingsWindow : W.Window
         grid.Children.Add(SwitchTile("MAXIMISED", "Full bar when maximised", "Pills spread out while a window is maximised",
             _settings.FillOnMaximise, v => Report(_settings with { FillOnMaximise = v })));
         Page.Children.Add(grid);
+    }
+
+    private static readonly (NotificationCorner Corner, string Name, W.HorizontalAlignment H, W.VerticalAlignment V)[] Corners =
+    {
+        (NotificationCorner.TopLeft, "Top left", W.HorizontalAlignment.Left, W.VerticalAlignment.Top),
+        (NotificationCorner.TopRight, "Top right", W.HorizontalAlignment.Right, W.VerticalAlignment.Top),
+        (NotificationCorner.BottomLeft, "Bottom left", W.HorizontalAlignment.Left, W.VerticalAlignment.Bottom),
+        (NotificationCorner.BottomRight, "Bottom right", W.HorizontalAlignment.Right, W.VerticalAlignment.Bottom),
+    };
+
+    private void BuildNotifications()
+    {
+        // Where: a small screen with a choice in each corner.
+        var where = TileBorder();
+        var stack = new WC.StackPanel();
+        stack.Children.Add(Caps("POSITION"));
+        stack.Children.Add(new WC.TextBlock { Text = "Where notifications pop up", FontSize = 15, FontWeight = W.FontWeights.SemiBold, Margin = new W.Thickness(0, 4, 0, 0) });
+        stack.Children.Add(Muted("Pick a corner of the screen. Bottom right is where Windows puts them.", 12));
+
+        var screen = new WC.Grid { Width = 420, Height = 210, HorizontalAlignment = W.HorizontalAlignment.Left, Margin = new W.Thickness(0, 14, 0, 0) };
+        var face = new WC.Border
+        {
+            CornerRadius = new W.CornerRadius(12), BorderThickness = new W.Thickness(1),
+            BorderBrush = (WM.Brush)FindResource("TileEdge"), Background = Brush("#14171D"),
+        };
+        if (ScreenSource() is { } wallpaper)
+            face.Background = new WM.ImageBrush(wallpaper) { Stretch = WM.Stretch.UniformToFill, Opacity = 0.8 };
+        screen.Children.Add(face);
+        // The taskbar along the bottom, for orientation.
+        screen.Children.Add(new WC.Border
+        {
+            Height = 10, Width = 120, CornerRadius = new W.CornerRadius(5), Background = Brush("#1F1F1F", 230),
+            VerticalAlignment = W.VerticalAlignment.Bottom, Margin = new W.Thickness(0, 0, 0, 5),
+        });
+        foreach (var (corner, name, h, v) in Corners)
+        {
+            var choice = new WC.RadioButton
+            {
+                Content = name, GroupName = "corner", IsChecked = _settings.NotificationCorner == corner,
+                Style = (W.Style)FindResource("Segment"), Margin = new W.Thickness(0),
+            };
+            W.Automation.AutomationProperties.SetName(choice, "Notifications " + name);
+            choice.Checked += (_, _) => Report(_settings with { NotificationCorner = corner });
+            // A dark backing keeps the label readable on any wallpaper.
+            screen.Children.Add(new WC.Border
+            {
+                Child = choice, Background = Brush("#14171D", 200), CornerRadius = new W.CornerRadius(18),
+                HorizontalAlignment = h, VerticalAlignment = v, Margin = new W.Thickness(10, 10, 10, 20),
+            });
+        }
+        stack.Children.Add(screen);
+        where.Child = stack;
+        Page.Children.Add(where);
+
+        var sound = (WC.Border)SwitchTile("SOUND", "Play the Win11 Docker chime",
+            "Instead of Windows' sound, whenever a notification pops up",
+            _settings.NotificationSound, v => Report(_settings with { NotificationSound = v }));
+        sound.Margin = new W.Thickness(0, 0, 0, 10);
+        if (sound.Child is WC.DockPanel { Children.Count: > 1 } dock && dock.Children[1] is WC.StackPanel text)
+        {
+            var play = Ghost("Play it", PlayChime);
+            play.HorizontalAlignment = W.HorizontalAlignment.Left;
+            play.Margin = new W.Thickness(0, 10, 0, 0);
+            text.Children.Add(play);
+        }
+        Page.Children.Add(sound);
+
+        var corners = (WC.Border)SwitchTile("CORNERS", "Square corners",
+            "Notifications pop up without rounded corners",
+            _settings.NotificationSquareCorners, v => Report(_settings with { NotificationSquareCorners = v }));
+        corners.Margin = new W.Thickness(0, 0, 0, 10);
+        Page.Children.Add(corners);
+
+        Page.Children.Add(Note("In the left corners notifications slide in from the left edge and leave through it. " +
+                               "With Do Not Disturb on, notifications go straight to the notification centre, without a " +
+                               "sound. Square corners load a small Win11 Docker component into the Windows process that " +
+                               "shows notifications. Exiting Win11 Docker puts Windows' own corner, corners and sounds back."));
+    }
+
+    private static void PlayChime() => NotificationSound.Play();
+
+    private BitmapSource? _screenImage;
+
+    /// <summary>The whole wallpaper, small, for the notifications page.</summary>
+    private BitmapSource? ScreenSource()
+    {
+        if (_screenImage is not null || _wallpaper is null) return _screenImage;
+        int w = 840, h = Math.Max(1, _wallpaper.Height * w / Math.Max(1, _wallpaper.Width));
+        using var small = new Bitmap(w, h);
+        using (var g = Graphics.FromImage(small))
+        {
+            g.InterpolationMode = System.Drawing.Drawing2D.InterpolationMode.HighQualityBicubic;
+            g.DrawImage(_wallpaper, 0, 0, w, h);
+        }
+        return _screenImage = ToSource(small);
     }
 
     private void BuildAbout()

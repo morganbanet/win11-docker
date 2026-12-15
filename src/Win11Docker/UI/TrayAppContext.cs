@@ -1,5 +1,6 @@
 using System.Drawing.Drawing2D;
 using Win11Docker.Native;
+using Win11Docker.Notifications;
 using Win11Docker.Settings;
 using Win11Docker.Taskbar;
 
@@ -12,6 +13,8 @@ internal sealed class TrayAppContext : ApplicationContext
     private readonly Engine _engine;
     private readonly ShellEvents _events;
     private readonly AlignmentWatcher _alignment;
+    private readonly NotificationMover _notifications = new();
+    private readonly ToastCorners _toastCorners = new();
     private readonly NotifyIcon _icon;
     private readonly ToolStripMenuItem _enabledItem;
     private readonly ToolStripMenuItem _startupItem;
@@ -72,6 +75,8 @@ internal sealed class TrayAppContext : ApplicationContext
         _showWait = ThreadPool.RegisterWaitForSingleObject(_showEvent, (_, _) => Post(ShowSettings), null, -1, false);
 
         _engine.Start();
+        _notifications.PopupShown += _toastCorners.Kick;
+        ApplyNotifications();
         Watchdog.StartFor(pid);
         Log.Write("started");
     }
@@ -93,9 +98,18 @@ internal sealed class TrayAppContext : ApplicationContext
         if (settings == _settings) return;
         _settings = settings;
         _engine.UpdateSettings(settings);
+        ApplyNotifications();
         if (_enabledItem.Checked != settings.Enabled) _enabledItem.Checked = settings.Enabled;
         _saveTimer.Stop();
         _saveTimer.Start(); // debounce: sliders fire many changes
+    }
+
+    private void ApplyNotifications()
+    {
+        _notifications.Update(_settings.Enabled, _settings.NotificationCorner, _settings.NotificationSound,
+                              _settings.NotificationSquareCorners);
+        _toastCorners.Update(_settings.Enabled && _settings.NotificationSquareCorners);
+        NotificationSound.Update(_settings.Enabled && _settings.NotificationSound);
     }
 
     private void ShowSettings()
@@ -134,6 +148,9 @@ internal sealed class TrayAppContext : ApplicationContext
                 _settings.Save();
             }
             _engine.Stop();
+            _notifications.Dispose();
+            _toastCorners.Dispose();
+            NotificationSound.Restore();
             _cleanExitEvent.Set(); // tells the watchdog there is nothing to clean up
             _icon.Visible = false;
             Log.Write("stopped");

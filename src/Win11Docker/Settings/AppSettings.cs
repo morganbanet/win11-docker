@@ -1,5 +1,6 @@
 using System.Text.Json;
 using System.Text.Json.Serialization;
+using Win11Docker.Notifications;
 using Win11Docker.Taskbar;
 
 namespace Win11Docker.Settings;
@@ -19,6 +20,13 @@ public sealed record AppSettings
     public bool FillOnMaximise { get; init; }
     /// <summary>The tray pill is hidden until the pointer is over it (taskbar not auto-hidden).</summary>
     public bool HideTrayUntilHover { get; init; }
+
+    /// <summary>Which corner of the screen Windows' notification pop-ups appear in.</summary>
+    public NotificationCorner NotificationCorner { get; init; } = NotificationCorner.TopLeft;
+    /// <summary>Notifications play Win11 Docker's chime instead of Windows' sound.</summary>
+    public bool NotificationSound { get; init; } = true;
+    /// <summary>Notification pop-ups get square corners instead of Windows' rounded ones.</summary>
+    public bool NotificationSquareCorners { get; init; }
 
     /// <summary>Background colour / transparency of the taskbar, per situation.</summary>
     public AppearanceSettings Appearance { get; init; } = new();
@@ -81,5 +89,6 @@ public sealed record AppSettings
         PaddingX = Math.Clamp(PaddingX, 0, 60),
         EdgeMargin = Math.Clamp(EdgeMargin, 0, 60),
         Appearance = (Appearance ?? new AppearanceSettings()).Sanitised(),
+        NotificationCorner = Enum.IsDefined(NotificationCorner) ? NotificationCorner : NotificationCorner.TopLeft,
     };
 }

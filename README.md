@@ -20,7 +20,9 @@ white icons.
   only the tray pill comes up. Win key and notifications bring up both.
 - Optionally, the tray pill stays hidden until you point at its place; it slides up, and away
   again when you leave.
-- No system setting is changed, and exiting puts the taskbar back.
+- Windows' notification pop-ups can appear in any corner of the screen (top left by default), with
+  their own chime, and optionally with square corners.
+- Exiting puts the taskbar, the notification corner, corners and sound back.
 
 ## Download
 
@@ -73,6 +75,46 @@ Explorer's originals are kept: exiting Win11 Docker (or `--restore`, or the cras
 them back, and restarting Explorer unloads the component. While every look is left at Windows and
 the icons in colour, nothing is loaded into Explorer.
 
+## Notifications
+
+The **Notifications** tab picks the corner of the screen where Windows' notification pop-ups
+appear: top left (the default), top right, bottom left, or bottom right, which is where Windows
+puts them and leaves them alone. They keep the same gap from the corner that Windows gives them.
+
+In the left corners notifications slide in from the left edge of the screen and leave through it
+again, the way they come and go through the right edge in Windows' own corner.
+
+**Play the Win11 Docker chime** (on by default) plays a short chime of its own whenever a
+notification pops up, instead of Windows' sound. With Do Not Disturb on, notifications go straight
+to the notification centre and nothing plays.
+
+**Square corners** (off by default) gives the pop-ups square corners instead of Windows' rounded
+ones.
+
+**How:** Windows shows notifications in one pop-up window of its own, which it uncloaks for each
+notification in the bottom-right corner. Win11 Docker watches for that window and moves it. For
+the left corners it keeps the window hidden and just off the screen's left edge while Windows'
+own slide (from the right, inside the window) plays, then slides the window in from the edge.
+Windows gives no sign when a notification starts to leave, so Win11 Docker watches the cards
+inside the pop-up through UI Automation; when one starts sliding right, it cuts the card out of the
+window and slides a picture of it out through the left edge instead.
+
+Square corners use the same component as the taskbar look, loaded into ShellExperienceHost (the
+Windows process that shows notifications) only once the option is on. It sets the corner radius of
+the pop-up's cards to zero and keeps the originals, which go back when the option is turned off,
+Win11 Docker exits, or `--restore` or the crash watchdog runs. ShellExperienceHost is a sandboxed
+process, so Win11 Docker lets sandboxed apps read (not change) the folder the component sits in,
+`%LocalAppData%\Win11Docker\tap`. The Notification Centre is left as it is.
+
+The chime is played by Win11 Docker itself: Windows plays notification sounds from a sandboxed
+process that can only read sounds in Windows' own folders. So while the option is on, the
+notification sounds of your sound scheme (Default, Instant Message, Mail, SMS and Reminder) are
+set to none. The sounds you had are kept and put back when the option is turned off or Win11
+Docker exits (or `--restore`, or the crash watchdog). Alarms and calls keep their sounds.
+
+The chime is "New Notification 010" by Universfield, from Pixabay, under the Pixabay Content
+License.
+
 ## Build and run
 
 Needs the .NET 10 SDK and the Visual Studio C++ build tools (x64, with the Windows SDK), for the
@@ -103,7 +145,7 @@ into a full bar while a window is maximised.
 | Command | What it does |
 |---|---|
 | `Win11Docker.exe` | Run (one instance) |
-| `Win11Docker.exe --restore` | Stop a running instance and un-clip every taskbar |
+| `Win11Docker.exe --restore` | Stop a running instance, un-clip every taskbar and put the notification corners and sounds back |
 | `Win11Docker.exe --probe --log file.txt` | Read-only report of what Win11 Docker measures on the taskbar |
 | `Win11Docker.exe --trace 30 --log file.txt` | Read-only log of taskbar changes for 30 s |
 | `Win11Docker.exe --spike-region 30 --log file.txt` | Clip the taskbar for 30 s, log whether it holds, restore |

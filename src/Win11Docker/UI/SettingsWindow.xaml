@@ -260,6 +260,7 @@
                 <RadioButton x:Name="TabShape" GroupName="Tabs" Style="{StaticResource Segment}" Content="Shape" Tag="Shape" Checked="OnTab" AutomationProperties.Name="Shape" />
                 <RadioButton GroupName="Tabs" Style="{StaticResource Segment}" Content="Look" Tag="Look" Checked="OnTab" AutomationProperties.Name="Look" />
                 <RadioButton GroupName="Tabs" Style="{StaticResource Segment}" Content="Behaviour" Tag="Behaviour" Checked="OnTab" AutomationProperties.Name="Behaviour" />
+                <RadioButton GroupName="Tabs" Style="{StaticResource Segment}" Content="Notifications" Tag="Notifications" Checked="OnTab" AutomationProperties.Name="Notifications" />
                 <RadioButton GroupName="Tabs" Style="{StaticResource Segment}" Content="About" Tag="About" Checked="OnTab" AutomationProperties.Name="About" />
             </StackPanel>
 

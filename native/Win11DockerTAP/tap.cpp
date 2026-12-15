@@ -5,6 +5,9 @@
 // taskbar background, hides its top line and shows the app icons in black and white. Explorer's
 // originals are kept, so "restore" puts everything back exactly as it was.
 //
+// The same component is loaded into ShellExperienceHost (the process that shows notification
+// pop-ups) to give the pop-ups square corners, again keeping the originals.
+//
 // Win11 Docker talks to it with WM_COPYDATA messages sent to a message-only window this component
 // creates (class name kWindowClass below). See Command.
 //
@@ -19,6 +22,7 @@
 #undef GetCurrentTime // a Windows macro that collides with a WinRT method name
 
 #include <algorithm>
+#include <atomic>
 #include <winrt/base.h>
 #include <winrt/Windows.Foundation.h>
 #include <winrt/Windows.Foundation.Collections.h>
@@ -63,7 +67,9 @@ static const ULONG_PTR kCommandTag = 0x57444B31; // 'WDK1'
 
 // ---- the command Win11 Docker sends (keep in step with Taskbar/AppearanceClient.cs) ----
 
-enum class Op : uint32_t { Apply = 1, Restore = 2, Dump = 3 };
+// Toasts: in the notification host, squareToasts says whether notification pop-ups get square
+// corners. Restore also puts their corners back.
+enum class Op : uint32_t { Apply = 1, Restore = 2, Dump = 3, Toasts = 4 };
 // Image: a picture prepared by Win11 Docker (the blurred wallpaper behind the taskbar), read from
 // Command::path. File format: int32 width, int32 height, then width*height BGRA pixels.
 enum class Fill : uint32_t { Original = 0, Solid = 1, Acrylic = 2, Image = 3 };
@@ -71,13 +77,14 @@ enum class Fill : uint32_t { Original = 0, Solid = 1, Acrylic = 2, Image = 3 };
 #pragma pack(push, 4)
 struct Command
 {
-    uint32_t version;   // 2 (1: without greyIcons)
+    uint32_t version;   // 3 (2: without squareToasts, 1: without greyIcons either)
     Op op;
     Fill fill;
     uint32_t argb;      // colour for Solid, tint for Acrylic: 0xAARRGGBB
     uint32_t hideLine;  // 1 = hide the taskbar's top line
     wchar_t path[260];  // Dump: file to write; Image: picture to show
     uint32_t greyIcons; // 1 = app icons (taskbar and tray) in black and white
+    uint32_t squareToasts; // Op::Toasts: 1 = notification pop-ups with square corners (version 3)
 };
 #pragma pack(pop)
 
@@ -118,7 +125,62 @@ struct Node
     InstanceHandle parent = 0;
     std::wstring type;
     std::wstring name;
+    std::wstring radius; // in the notification host only: the element's corner radius, if any
 };
+
+// True when loaded into the process that shows notifications (rather than into Explorer).
+static bool InNotificationHost()
+{
+    static const bool shell = []
+    {
+        wchar_t file[MAX_PATH] = L"";
+        GetModuleFileNameW(nullptr, file, MAX_PATH);
+        const wchar_t* name = wcsrchr(file, L'\\');
+        name = name ? name + 1 : file;
+        return _wcsicmp(name, L"ShellExperienceHost.exe") == 0 || _wcsicmp(name, L"ShellHost.exe") == 0;
+    }();
+    return shell;
+}
+
+static bool IsZero(const wux::CornerRadius& r)
+{
+    return r.TopLeft == 0 && r.TopRight == 0 && r.BottomRight == 0 && r.BottomLeft == 0;
+}
+
+// The corner radius of an element that has one (on the element's UI thread). False if it has none.
+static bool CornerRadiusOf(const winrt::Windows::Foundation::IInspectable& object, wux::CornerRadius& radius)
+{
+    if (!object) return false;
+    if (auto e = object.try_as<wuxc::Border>()) { radius = e.CornerRadius(); return true; }
+    if (auto e = object.try_as<wuxc::Grid>()) { radius = e.CornerRadius(); return true; }
+    if (auto e = object.try_as<wuxc::ContentPresenter>()) { radius = e.CornerRadius(); return true; }
+    if (auto e = object.try_as<wuxc::StackPanel>()) { radius = e.CornerRadius(); return true; }
+    if (auto e = object.try_as<wuxc::RelativePanel>()) { radius = e.CornerRadius(); return true; }
+    if (auto e = object.try_as<wuxc::Control>()) { radius = e.CornerRadius(); return true; }
+    return false;
+}
+
+static bool SetCornerRadius(const winrt::Windows::Foundation::IInspectable& object, const wux::CornerRadius& radius)
+{
+    if (auto e = object.try_as<wuxc::Border>()) { e.CornerRadius(radius); return true; }
+    if (auto e = object.try_as<wuxc::Grid>()) { e.CornerRadius(radius); return true; }
+    if (auto e = object.try_as<wuxc::ContentPresenter>()) { e.CornerRadius(radius); return true; }
+    if (auto e = object.try_as<wuxc::StackPanel>()) { e.CornerRadius(radius); return true; }
+    if (auto e = object.try_as<wuxc::RelativePanel>()) { e.CornerRadius(radius); return true; }
+    if (auto e = object.try_as<wuxc::Control>()) { e.CornerRadius(radius); return true; }
+    return false;
+}
+
+static wux::DependencyProperty CornerRadiusProperty(const winrt::Windows::Foundation::IInspectable& object)
+{
+    if (object.try_as<wuxc::Border>()) return wuxc::Border::CornerRadiusProperty();
+    if (object.try_as<wuxc::Grid>()) return wuxc::Grid::CornerRadiusProperty();
+    if (object.try_as<wuxc::ContentPresenter>()) return wuxc::ContentPresenter::CornerRadiusProperty();
+    if (object.try_as<wuxc::StackPanel>()) return wuxc::StackPanel::CornerRadiusProperty();
+    if (object.try_as<wuxc::RelativePanel>()) return wuxc::RelativePanel::CornerRadiusProperty();
+    if (object.try_as<wuxc::Control>()) return wuxc::Control::CornerRadiusProperty();
+    return nullptr;
+}
 
 // What the taskbar should look like (set by commands, read on the UI threads).
 struct Look
@@ -235,8 +297,24 @@ struct Target
     bool applying = false;
 };
 
+// A rounded part of a notification pop-up (see IsToastCorner). Only touched on its own UI thread.
+// Held weakly: the shell creates and drops these parts as notifications come and go, and this
+// must not keep them alive.
+struct CornerTarget
+{
+    InstanceHandle handle = 0;
+    DispatcherQueue queue{nullptr};
+    winrt::weak_ref<wux::DependencyObject> object;
+    wux::DependencyProperty property{nullptr};
+    wux::CornerRadius original{};
+    bool hadLocalValue = false;   // the shell had set the radius on the element itself
+    bool squared = false;         // its corners are ours (square) right now
+    bool applying = false;
+    int64_t token = 0;            // property-changed callback, once registered
+};
+
 class Tap;
-static Tap* g_tap = nullptr; // the live instance in this Explorer
+static Tap* g_tap = nullptr; // the live instance in this process
 
 class Tap : public implements<Tap, IObjectWithSite, IVisualTreeServiceCallback2>
 {
@@ -303,9 +381,20 @@ public:
 
             if (mutation == Add)
             {
+                std::wstring radius;
+                if (InNotificationHost())
+                {
+                    wux::CornerRadius r{};
+                    if (CornerRadiusOf(ObjectOf(element.Handle), r) && !IsZero(r))
+                    {
+                        wchar_t text[64];
+                        swprintf_s(text, L"%g,%g,%g,%g", r.TopLeft, r.TopRight, r.BottomRight, r.BottomLeft);
+                        radius = text;
+                    }
+                }
                 {
                     std::lock_guard lock(m_lock);
-                    m_nodes[element.Handle] = Node{relation.Parent, type, name};
+                    m_nodes[element.Handle] = Node{relation.Parent, type, name, radius};
                 }
                 bool isRect = type == L"Windows.UI.Xaml.Shapes.Rectangle";
                 bool fill = isRect && name == L"BackgroundFill";
@@ -327,6 +416,36 @@ public:
                         }
                         Log(L"found %s (%llu)", name.c_str(), element.Handle);
                         if (look.active) ApplyTo(target, look);
+                    }
+                }
+                else if (InNotificationHost() && IsToastCorner(type, name, relation.Parent))
+                {
+                    auto corner = std::make_shared<CornerTarget>();
+                    corner->handle = element.Handle;
+                    corner->queue = DispatcherQueue::GetForCurrentThread();
+                    auto object = ObjectOf(element.Handle);
+                    auto dependency = object ? object.try_as<wux::DependencyObject>() : nullptr;
+                    corner->property = dependency ? CornerRadiusProperty(object) : nullptr;
+                    if (corner->property && corner->queue)
+                    {
+                        corner->object = winrt::make_weak(dependency);
+                        bool square;
+                        {
+                            std::lock_guard lock(m_lock);
+                            // The same element reported again, and parts the shell has let go of.
+                            std::erase_if(m_corners, [&](const auto& t)
+                            {
+                                return t->handle == element.Handle || !t->object.get();
+                            });
+                            m_corners.push_back(corner);
+                            square = m_squareToasts;
+                        }
+                        if (square)
+                        {
+                            com_ptr<Tap> self;
+                            self.copy_from(this);
+                            corner->queue.TryEnqueue([self, corner] { self->CornerApply(corner, self->SquareToasts()); });
+                        }
                     }
                 }
                 else if (IsAppIcon(type, name, relation.Parent))
@@ -373,6 +492,7 @@ public:
                     }
                     for (auto handle : removed) m_nodes.erase(handle);
                     std::erase_if(m_targets, [&](const auto& t) { return removed.contains(t->handle); });
+                    std::erase_if(m_corners, [&](const auto& t) { return removed.contains(t->handle); });
                     std::erase_if(m_icons, [&](const auto& t)
                     {
                         if (!removed.contains(t->handle)) return false;
@@ -412,6 +532,23 @@ public:
                 return;
             }
 
+            com_ptr<Tap> self;
+            self.copy_from(this);
+            if (c.op == Op::Toasts || c.op == Op::Restore)
+            {
+                bool square = c.op == Op::Toasts && c.version >= 3 && c.squareToasts != 0;
+                std::vector<std::shared_ptr<CornerTarget>> corners;
+                {
+                    std::lock_guard lock(m_lock);
+                    m_squareToasts = square;
+                    corners = m_corners;
+                }
+                Log(L"notification corners: %s (%zu parts)", square ? L"square" : L"Windows' own", corners.size());
+                for (auto& corner : corners)
+                    corner->queue.TryEnqueue([self, corner, square] { self->CornerApply(corner, square); });
+                if (c.op == Op::Toasts) return;
+            }
+
             Look look;
             std::vector<std::shared_ptr<Target>> targets;
             std::vector<std::shared_ptr<IconTarget>> icons;
@@ -435,8 +572,6 @@ public:
                 icons = m_icons;
             }
 
-            com_ptr<Tap> self;
-            self.copy_from(this);
             for (auto& t : targets)
             {
                 t->queue.TryEnqueue([self, t, look]
@@ -494,6 +629,161 @@ private:
             up = it->second.parent;
         }
         return false;
+    }
+
+    // A rounded part of a notification pop-up: the pop-up's list, each notification and the
+    // card behind it. Only inside the pop-up (ToastCenterView), not in the Notification Centre.
+    // Buttons and focus outlines keep their corners.
+    bool IsToastCorner(const std::wstring& type, const std::wstring& name, InstanceHandle parent)
+    {
+        if (type == L"ActionCenter.ToastCenterView") return true;
+        bool part = type == L"ActionCenter.FlexibleToastView"
+                    || name == L"ToastBackgroundBorder" || name == L"ToastGrid" || name == L"UrgentToastContentCollapsedGrid";
+        if (!part) return false;
+        std::lock_guard lock(m_lock);
+        InstanceHandle up = parent;
+        for (int depth = 0; up && depth < 24; depth++)
+        {
+            auto it = m_nodes.find(up);
+            if (it == m_nodes.end()) return false;
+            if (it->second.type == L"ActionCenter.ToastCenterView") return true;
+            up = it->second.parent;
+        }
+        return false;
+    }
+
+    bool SquareToasts()
+    {
+        std::lock_guard lock(m_lock);
+        return m_squareToasts;
+    }
+
+    // ---- square notification corners (each on the part's own UI thread) ----
+
+    // Whether anything is set on the element itself for this property: a plain value, or a theme
+    // resource or template binding (then ClearValue would not give the shell's radius back).
+    static bool HasLocalValue(const wux::DependencyObject& object, const wux::DependencyProperty& property)
+    {
+        auto local = object.ReadLocalValue(property);
+        return local && local != wux::DependencyProperty::UnsetValue();
+    }
+
+    // The radius the shell gives these parts: its overlay radius (8 at the time of writing).
+    static wux::CornerRadius ShellRadius()
+    {
+        try
+        {
+            auto value = wux::Application::Current().Resources().Lookup(box_value(L"OverlayCornerRadius"));
+            if (auto boxed = value.try_as<winrt::Windows::Foundation::IReference<wux::CornerRadius>>())
+            {
+                auto r = boxed.Value();
+                if (!IsZero(r)) return r;
+            }
+        }
+        catch (...)
+        {
+        }
+        return {8, 8, 8, 8};
+    }
+
+    // The plain radius set on the element itself, if any (not one from a style or template).
+    static bool LocalRadius(const wux::DependencyObject& object, const wux::DependencyProperty& property,
+                            wux::CornerRadius& radius)
+    {
+        auto local = object.ReadLocalValue(property);
+        if (!local || local == wux::DependencyProperty::UnsetValue()) return false;
+        auto boxed = local.try_as<winrt::Windows::Foundation::IReference<wux::CornerRadius>>();
+        if (!boxed) return false;
+        radius = boxed.Value();
+        return true;
+    }
+
+    void CornerApply(const std::shared_ptr<CornerTarget>& corner, bool square)
+    {
+        CornerTarget& t = *corner;
+        try
+        {
+            auto object = t.object.get();
+            if (!object) return;
+            if (square)
+            {
+                if (!t.squared)
+                {
+                    wux::CornerRadius current{};
+                    if (!CornerRadiusOf(object, current) || IsZero(current)) return; // nothing to square
+                    t.original = current;
+                    t.hadLocalValue = HasLocalValue(object, t.property);
+                }
+                if (!t.token)
+                {
+                    // The shell sets the radius again at times (a theme change, say): square it again.
+                    com_ptr<Tap> self;
+                    self.copy_from(this);
+                    std::weak_ptr<CornerTarget> weak = corner;
+                    t.token = object.RegisterPropertyChangedCallback(t.property,
+                        [self, weak](const wux::DependencyObject&, const wux::DependencyProperty&)
+                        {
+                            if (auto alive = weak.lock()) self->OnCornerChanged(alive);
+                        });
+                }
+                t.applying = true;
+                SetCornerRadius(object, wux::CornerRadius{0, 0, 0, 0});
+                t.applying = false;
+                t.squared = true;
+            }
+            else if (t.squared)
+            {
+                t.applying = true;
+                if (t.hadLocalValue) SetCornerRadius(object, t.original);
+                else
+                {
+                    object.ClearValue(t.property); // back to the style's radius
+                    wux::CornerRadius now{};
+                    if (CornerRadiusOf(object, now) && IsZero(now)) SetCornerRadius(object, t.original);
+                }
+                t.applying = false;
+                t.squared = false;
+            }
+            else
+            {
+                // Square corners left by an earlier copy of this component: the shell never makes
+                // these parts square itself, so a part at 0 gets the shell's radius back.
+                wux::CornerRadius current{};
+                if (CornerRadiusOf(object, current) && IsZero(current))
+                {
+                    SetCornerRadius(object, ShellRadius());
+                    Log(L"put back corners left square by an earlier copy (%llu)", t.handle);
+                }
+            }
+        }
+        catch (...)
+        {
+            t.applying = false;
+            Log(L"corner apply failed: 0x%08X", to_hresult());
+        }
+    }
+
+    void OnCornerChanged(const std::shared_ptr<CornerTarget>& corner)
+    {
+        CornerTarget& t = *corner;
+        try
+        {
+            if (t.applying || !t.squared || !SquareToasts()) return;
+            auto object = t.object.get();
+            if (!object) return;
+            wux::CornerRadius current{};
+            if (!CornerRadiusOf(object, current) || IsZero(current)) return;
+            t.original = current; // the shell's new radius, for when corners go back
+            t.hadLocalValue = HasLocalValue(object, t.property);
+            t.applying = true;
+            SetCornerRadius(object, wux::CornerRadius{0, 0, 0, 0});
+            t.applying = false;
+        }
+        catch (...)
+        {
+            t.applying = false;
+            Log(L"corner re-apply failed: 0x%08X", to_hresult());
+        }
     }
 
     winrt::Windows::Foundation::IInspectable ObjectOf(InstanceHandle handle)
@@ -859,7 +1149,8 @@ private:
         FILE* f = nullptr;
         if (_wfopen_s(&f, path, L"w, ccs=UTF-8") != 0 || !f) return;
         for (auto& [handle, node] : m_nodes)
-            fwprintf(f, L"%llu\t%llu\t%s\t%s\n", handle, node.parent, node.type.c_str(), node.name.c_str());
+            fwprintf(f, L"%llu\t%llu\t%s\t%s\t%s\n", handle, node.parent, node.type.c_str(), node.name.c_str(),
+                     node.radius.c_str());
         fclose(f);
         Log(L"dumped %zu elements, %zu targets, %zu icons", m_nodes.size(), m_targets.size(), m_icons.size());
     }
@@ -871,12 +1162,28 @@ private:
     std::map<InstanceHandle, Node> m_nodes;
     std::vector<std::shared_ptr<Target>> m_targets;
     std::vector<std::shared_ptr<IconTarget>> m_icons;
+    std::vector<std::shared_ptr<CornerTarget>> m_corners;
+    bool m_squareToasts = false;
     Look m_look;
-    HWND m_window = nullptr;
+    std::atomic<bool> m_windowStarted{false};
 };
+
+// Square notification corners on (wParam 1) or off (0), lParam kCommandTag. Posted rather than
+// sent: the notification host is suspended while no notification shows, and a posted message
+// waits for it. (Keep in step with AppearanceClient.SquareToastsMessage.)
+static const UINT kSquareToastsMessage = WM_APP + 0x57;
 
 static LRESULT CALLBACK WindowProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam)
 {
+    if (msg == kSquareToastsMessage && g_tap && static_cast<ULONG_PTR>(lParam) == kCommandTag)
+    {
+        Command c{};
+        c.version = 3;
+        c.op = Op::Toasts;
+        c.squareToasts = wParam != 0 ? 1 : 0;
+        g_tap->Handle(c);
+        return 0;
+    }
     if (msg == WM_COPYDATA && g_tap)
     {
         auto data = reinterpret_cast<const COPYDATASTRUCT*>(lParam);
@@ -885,31 +1192,47 @@ static LRESULT CALLBACK WindowProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lP
             Command c{};
             memcpy(&c, data->lpData, std::min(static_cast<size_t>(data->cbData), sizeof(Command)));
             c.path[259] = 0;
-            if (c.version == 1 || c.version == 2) g_tap->Handle(c);
+            if (c.version >= 1 && c.version <= 3) g_tap->Handle(c);
             return TRUE;
         }
     }
     return DefWindowProcW(hwnd, msg, wParam, lParam);
 }
 
+// The command window lives on a thread of its own: a window dies with the thread that made it, and
+// the UI threads of the notification host come and go with its windows (jump lists, say).
 void Tap::EnsureWindow()
 {
-    if (m_window) return;
-    WNDCLASSW wc{};
-    wc.lpfnWndProc = WindowProc;
-    wc.hInstance = reinterpret_cast<HINSTANCE>(&__ImageBase);
-    wc.lpszClassName = kWindowClass;
-    RegisterClassW(&wc); // fails harmlessly if already registered
-    // The window's title is this file's name (Win11DockerTAP-<hash>.dll), so Win11 Docker talks
-    // only to the build it ships, not to an older copy still loaded in this Explorer.
-    wchar_t file[MAX_PATH] = L"";
-    GetModuleFileNameW(wc.hInstance, file, MAX_PATH);
-    const wchar_t* name = wcsrchr(file, L'\\');
-    name = name ? name + 1 : file;
-    m_window = CreateWindowExW(0, kWindowClass, name, 0, 0, 0, 0, 0, HWND_MESSAGE, nullptr, wc.hInstance, nullptr);
-    // Let Win11 Docker reach us even if Explorer filters window messages.
-    if (m_window) ChangeWindowMessageFilterEx(m_window, WM_COPYDATA, MSGFLT_ALLOW, nullptr);
-    Log(L"command window %p created", m_window);
+    if (m_windowStarted.exchange(true)) return;
+    std::thread([]
+    {
+        WNDCLASSW wc{};
+        wc.lpfnWndProc = WindowProc;
+        wc.hInstance = reinterpret_cast<HINSTANCE>(&__ImageBase);
+        wc.lpszClassName = kWindowClass;
+        RegisterClassW(&wc); // fails harmlessly if already registered
+        // The window's title is this file's name (Win11DockerTAP-<hash>.dll), so Win11 Docker talks
+        // only to the build it ships, not to an older copy still loaded in this process.
+        wchar_t file[MAX_PATH] = L"";
+        GetModuleFileNameW(wc.hInstance, file, MAX_PATH);
+        const wchar_t* name = wcsrchr(file, L'\\');
+        name = name ? name + 1 : file;
+        HWND window = CreateWindowExW(0, kWindowClass, name, 0, 0, 0, 0, 0, HWND_MESSAGE, nullptr, wc.hInstance, nullptr);
+        // Let Win11 Docker reach us even if the process filters window messages.
+        if (window)
+        {
+            ChangeWindowMessageFilterEx(window, WM_COPYDATA, MSGFLT_ALLOW, nullptr);
+            ChangeWindowMessageFilterEx(window, kSquareToastsMessage, MSGFLT_ALLOW, nullptr);
+        }
+        Log(L"command window %p created", window);
+        if (!window) return;
+        MSG msg;
+        while (GetMessageW(&msg, nullptr, 0, 0) > 0)
+        {
+            TranslateMessage(&msg);
+            DispatchMessageW(&msg);
+        }
+    }).detach();
 }
 
 // ---- COM plumbing ----

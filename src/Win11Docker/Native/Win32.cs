@@ -51,6 +51,7 @@ internal static class Win32
     }
 
     public const int RGN_OR = 2;
+    public const int RGN_DIFF = 4;
     public const int RGN_COPY = 5;
 
     public const uint ABM_GETSTATE = 4;
@@ -59,8 +60,18 @@ internal static class Win32
     public const int WM_SETTINGCHANGE = 0x001A;
     public const int WM_DISPLAYCHANGE = 0x007E;
 
+    public const uint EVENT_OBJECT_SHOW = 0x8002;
     public const uint EVENT_OBJECT_LOCATIONCHANGE = 0x800B;
+    public const uint EVENT_OBJECT_CLOAKED = 0x8017;
+    public const uint EVENT_OBJECT_UNCLOAKED = 0x8018;
     public const uint WINEVENT_OUTOFCONTEXT = 0;
+    public const uint WINEVENT_SKIPOWNPROCESS = 2;
+
+    public const uint SWP_NOSIZE = 0x0001;
+    public const uint SWP_NOZORDER = 0x0004;
+    public const uint SWP_NOACTIVATE = 0x0010;
+    public const uint SWP_NOOWNERZORDER = 0x0200;
+    public const uint SWP_ASYNCWINDOWPOS = 0x4000;
     public const int OBJID_WINDOW = 0;
 
     public const int HSHELL_WINDOWCREATED = 1;
@@ -130,6 +141,10 @@ internal static class Win32
 
     [DllImport("user32.dll")]
     public static extern uint GetWindowThreadProcessId(nint hwnd, out uint processId);
+
+    [DllImport("user32.dll")]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    public static extern bool SetWindowPos(nint hwnd, nint insertAfter, int x, int y, int cx, int cy, uint flags);
 
     [DllImport("user32.dll")]
     public static extern nint MonitorFromWindow(nint hwnd, uint flags);
@@ -298,6 +313,12 @@ internal static class Win32
     [DllImport("user32.dll", EntryPoint = "GetWindowLongPtrW")]
     public static extern nint GetWindowLongPtr(nint hwnd, int index);
 
+    [DllImport("user32.dll", EntryPoint = "PostMessageW")]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    public static extern bool PostMessage(nint hwnd, int msg, nint wParam, nint lParam);
+
+    public const int WM_APP = 0x8000;
+
     [DllImport("user32.dll", EntryPoint = "SendMessageTimeoutW")]
     public static extern nint SendMessageTimeout(nint hwnd, int msg, nint wParam, ref COPYDATASTRUCT lParam,
                                                  uint flags, uint timeoutMs, out nint result);
@@ -326,6 +347,24 @@ internal static class Win32
         var info = new MONITORINFO { cbSize = Marshal.SizeOf<MONITORINFO>() };
         nint monitor = MonitorFromWindow(hwnd, MONITOR_DEFAULTTONEAREST);
         return GetMonitorInfo(monitor, ref info) ? info.rcMonitor.ToRectI() : default;
+    }
+
+    [DllImport("user32.dll")]
+    public static extern nint MonitorFromRect(ref RECT rect, uint flags);
+
+    /// <summary>True when any part of the rectangle is on a monitor.</summary>
+    public static bool IsOnAnyMonitor(RectI r)
+    {
+        var rect = new RECT { Left = r.Left, Top = r.Top, Right = r.Right, Bottom = r.Bottom };
+        return MonitorFromRect(ref rect, 0 /* MONITOR_DEFAULTTONULL */) != 0;
+    }
+
+    /// <summary>The work area (screen minus docked taskbars) of the monitor the window is on.</summary>
+    public static RectI WorkArea(nint hwnd)
+    {
+        var info = new MONITORINFO { cbSize = Marshal.SizeOf<MONITORINFO>() };
+        nint monitor = MonitorFromWindow(hwnd, MONITOR_DEFAULTTONEAREST);
+        return GetMonitorInfo(monitor, ref info) ? info.rcWork.ToRectI() : default;
     }
 
     /// <summary>True when Windows' "Automatically hide the taskbar" setting is on.</summary>

@@ -38,6 +38,8 @@
 
   <ItemGroup>
     <EmbeddedResource Include="$(TapDll)" LogicalName="Win11DockerTAP.dll" Visible="false" />
+    <!-- The notification chime ("New Notification 010" by Universfield, Pixabay Content License). -->
+    <EmbeddedResource Include="Sounds\notification.wav" LogicalName="Win11Docker.notification.wav" />
   </ItemGroup>
 
 </Project>
